@@ -668,7 +668,8 @@ export class ApplicationAuditor {
       }
     }
 
-    const bamlTool = await findBamlTool(process.cwd());
+    // BAML→XAML is part of the decompilation phase: honour --no-decompile too
+    const bamlTool = options.decompile === false ? null : await findBamlTool(process.cwd());
     if (bamlTool) {
       try {
         const bamlOut = options.outputDir

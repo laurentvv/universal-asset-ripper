@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { runTool } from "./exec.js";
 
 /**
@@ -117,6 +118,8 @@ async function listCsFiles(dir: string, maxFiles: number): Promise<string[]> {
  * Locate the BAML→XAML companion tool: BAMLTOOL_PATH (prebuilt executable) first,
  * then the repository's tools/baml2xaml project driven through `dotnet run`
  * (dotnet must be on PATH; the first run compiles, afterwards the build is cached).
+ * The project is anchored on this module's own location (works from any cwd), with
+ * the caller-supplied root as fallback for globally installed copies.
  */
 export async function findBamlTool(
   repoRoot: string,
@@ -131,9 +134,11 @@ export async function findBamlTool(
     }
   }
 
-  const projectDir = path.join(repoRoot, "tools", "baml2xaml");
-  try {
-    if ((await fs.stat(path.join(projectDir, "baml2xaml.csproj"))).isFile()) {
+  const moduleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  for (const root of [moduleRoot, repoRoot]) {
+    const projectDir = path.join(root, "tools", "baml2xaml");
+    try {
+      if (!(await fs.stat(path.join(projectDir, "baml2xaml.csproj"))).isFile()) continue;
       const pathVar = env.PATH ?? env.Path ?? "";
       for (const dir of pathVar.split(path.delimiter).filter((d) => d.length > 0)) {
         const dotnet = path.join(dir, WINDOWS ? "dotnet.exe" : "dotnet");
@@ -143,9 +148,9 @@ export async function findBamlTool(
           // continue
         }
       }
+    } catch {
+      // tool project not present in this root
     }
-  } catch {
-    // tool project not present
   }
   return null;
 }

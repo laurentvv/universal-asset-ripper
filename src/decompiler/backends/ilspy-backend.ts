@@ -46,9 +46,17 @@ export class ILSpyBackend {
 
     const typeName = options.functionOrAddress;
     let codeFile = files[0];
+    const warnings: string[] = [];
     if (typeName && files.length > 0) {
       const needle = typeName.split(".").pop() ?? typeName;
-      codeFile = files.find((f) => path.basename(f).toLowerCase().includes(needle.toLowerCase())) ?? codeFile;
+      const matched = files.find((f) => path.basename(f).toLowerCase().includes(needle.toLowerCase()));
+      if (!matched) {
+        warnings.push(`No .cs file matches '${typeName}'; showing ${path.basename(codeFile)}.`);
+      }
+      codeFile = matched ?? codeFile;
+    }
+    if (files.length > 1) {
+      warnings.push(`Project mode produced ${files.length} .cs files under ${outputDir}; showing ${path.basename(codeFile ?? "nothing")}.`);
     }
     const code = codeFile ? await fs.readFile(codeFile, "utf8") : "";
 
@@ -58,10 +66,7 @@ export class ILSpyBackend {
       functionTarget: typeName,
       code,
       durationMs: Date.now() - startTime,
-      warnings:
-        files.length > 1
-          ? [`Project mode produced ${files.length} .cs files under ${outputDir}; showing ${path.basename(codeFile ?? "nothing")}.`]
-          : undefined
+      warnings: warnings.length > 0 ? warnings : undefined
     };
   }
 }

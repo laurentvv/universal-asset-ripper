@@ -71,6 +71,9 @@ export class DecompilerRegistry {
     options: DisassemblyOptions & { backend?: DecompilerBackendType } = {}
   ): Promise<DisassemblyResult> {
     const backend = await this.resolveBackend(options.backend, false);
+    if (backend === "ilspy") {
+      throw new Error("ILSpy provides managed C# decompilation only; use Binutils/Cutter/Ghidra for disassembly.");
+    }
     if (backend === "binutils") {
       return BinutilsBackend.disassemble(binaryPath, options);
     }

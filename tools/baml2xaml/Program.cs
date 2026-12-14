@@ -56,9 +56,12 @@ using (var pe = new PEReader(File.OpenRead(assemblyPath)))
     }
     else
     {
-        // ECMA-335 resources section: [4-byte length][data] at the resource offset.
-        // The .resources payload starts after the size prefix.
-        var block = pe.GetSectionData((int)gResources.Value.Offset);
+        // ECMA-335 II.24.32: ManifestResource.Offset is relative to the start of the
+        // CLI resources blob (CLI header ResourcesDirectory RVA), NOT an image RVA on
+        // its own. II.24.10: each entry is [4-byte length][data] — the payload
+        // (.resources stream) starts after the size prefix.
+        var resourcesRva = pe.PEHeaders.CorHeader!.ResourcesDirectory.RelativeVirtualAddress;
+        var block = pe.GetSectionData(resourcesRva + (int)gResources.Value.Offset);
         var blob = block.GetReader();
         int length = blob.ReadInt32();
         byte[] payload = blob.ReadBytes(length);
