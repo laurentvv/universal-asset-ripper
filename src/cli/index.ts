@@ -565,7 +565,7 @@ program
         const a = report.android;
         console.log(chalk.bold("  Android Package:"));
         console.log(`   ✔ ${chalk.bold("Container:")}     ${chalk.green(a.containerType)}`);
-        console.log(`   ✔ ${chalk.bold("apktool:")}        ${a.apktoolAvailable ? chalk.green("decoded") : chalk.yellow("not available (no decode)")}`);
+        console.log(`   ✔ ${chalk.bold("apktool:")}        ${a.apktoolAvailable ? (a.decodedRoot ? chalk.green("decoded") : chalk.yellow("present (decode failed — see notes)")) : chalk.yellow("not available (no decode)")}`);
         if (a.manifest) {
           console.log(`   ✔ ${chalk.bold("Package:")}       ${chalk.cyan(a.manifest.package)} (versionName ${a.manifest.versionName ?? "?"})`);
           console.log(`   ✔ ${chalk.bold("SDK:")}           min ${a.manifest.minSdk ?? "?"} / target ${a.manifest.targetSdk ?? "?"}`);
@@ -587,9 +587,6 @@ program
         }
         return;
       }
-
-      console.log(chalk.bold("  Summary of Recovered Artifacts:"));
-      console.log(`   ✔ ${chalk.bold("Dialog Templates:")}     ${chalk.green(report.summary.totalDialogs)} embedded Win32 dialogs`);
 
       console.log(chalk.bold("  Summary of Recovered Artifacts:"));
       console.log(`   ✔ ${chalk.bold("Dialog Templates:")}     ${chalk.green(report.summary.totalDialogs)} embedded Win32 dialogs`);

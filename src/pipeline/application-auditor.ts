@@ -422,7 +422,9 @@ export class ApplicationAuditor {
       notes.push("Split bundles (.xapk/.apks) carry the base package inside; decode targets .apk containers");
     }
 
-    if (await findApktool()) {
+    const apktoolFound = (await findApktool()) !== null;
+
+    if (apktoolFound) {
       const outDir = path.resolve(options.outputDir ?? path.dirname(resolvedApk));
       await fs.mkdir(outDir, { recursive: true });
       const decodeDir = path.join(outDir, "apktool-decoded");
@@ -486,7 +488,7 @@ export class ApplicationAuditor {
       configurationModels: [],
       android: {
         containerType: detection.containerType ?? "APK",
-        apktoolAvailable: decodedRoot !== undefined,
+        apktoolAvailable: apktoolFound,
         ...(decodedRoot ? { decodedRoot } : {}),
         ...(manifestSummary ? { manifest: manifestSummary } : {}),
         ...(assetsByCategory ? { assetsByCategory } : {}),
@@ -654,7 +656,7 @@ export class ApplicationAuditor {
       const a = report.android;
       lines.push("## Android Package");
       lines.push(`- **Container:** ${a.containerType}`);
-      lines.push(`- **apktool:** ${a.apktoolAvailable ? "decoded" : "not available (no decode)"}`);
+      lines.push(`- **apktool:** ${a.apktoolAvailable ? (a.decodedRoot ? "decoded" : "present (decode failed — see notes)") : "not available (no decode)"}`);
       if (a.decodedRoot) lines.push(`- **Decoded tree:** \`${a.decodedRoot}\``);
       if (a.manifest) {
         lines.push(`- **Package:** \`${a.manifest.package}\` (versionName ${a.manifest.versionName ?? "?"}, versionCode ${a.manifest.versionCode ?? "?"})`);
