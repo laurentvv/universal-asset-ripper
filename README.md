@@ -31,8 +31,10 @@ Whether analyzing **Godot** archives, **Unreal Engine** IoStore/PAK containers, 
 * 🔍 **Automatic Engine & Framework Detection (`ripper detect`) :**
   - Heuristics and signature analysis for **Unity**, **Unreal Engine**, **Godot** and **Electron** (engine `electron` when an `app.asar` / `resources.pak` sits next to an Electron executable).
   - Application framework detection (**Delphi**, **.NET**, **Electron**, **Qt**, **Native C/C++**); the PE framework info is kept in `details.framework`.
+  - **Android packages** (`.apk`, `.xapk`, `.apks`) detected as their own `android` engine.
   - PE header architecture analysis (x86, x64, ARM64) and encryption flagging.
 * 📦 **100% Native Pure TypeScript Parsers :**
+  - **Android APK :** `ripper inspect` / `ripper extract` decode APK packaging through **apktool** (`apktool d -s`, optional smali) — binary `AndroidManifest.xml` → summary (package, versions, SDK levels, permissions), `resources.arsc` → `res/`, raw `assets/`; `ripper audit <file.apk>` adds the decoded manifest summary and asset inventory to the audit report.
   - **Godot PCK :** Zero-dependency parser for standalone `.pck` packages and embedded executables (`GDPC` magic) supporting format versions 1 through 4.
   - **Unreal `.pak` index (v1-v11) :** lists and extracts stored, Zlib and Gzip entries natively, with AES-256 (ECB) decryption of the index and of entries (`--aes-key`, hex with/without `0x` or base64). Oodle and other codecs, and anything the native reader cannot parse, fall back to the `repak` CLI.
   - **Electron :** `app.asar` (incl. `.unpacked` files) and Chromium `resources.pak` (v3/v4/v5, extracted as `res_<id>.<ext>`, extension guessed from magic numbers - heuristic).
@@ -220,6 +222,7 @@ All commands accept `--json` (pure JSON on stdout).
 * The Authenticode reader checks what the file alone can prove: digest match, signature validity against the embedded certificate, and embedded chain links. Windows trust, revocation (CRL/OCSP) and catalog-signed binaries (no embedded signature, e.g. Windows 11 `notepad.exe`) are out of reach by design.
 * Godot encryption (AES-256-CFB, md5|size|iv|data) follows the engine source but is validated only against our own encryptor. `.ctex` conversion lifts plain PNG/WebP payloads only (no WebP-to-PNG re-encoding, no VRAM-compressed textures).
 * AssetRipper is driven through its headless web API (form field `Path`); the endpoints are tested with a fake server only, and `--categories/--filter` are not supported for Unity.
+* Android: decode requires apktool (only real executables are spawnable — scoop shims/`apktool.exe`, not the `.bat` wrapper; `APKTOOL_PATH` or PATH). `.xapk`/`.apks` split bundles are detected but their base `.apk` is the decode target; `--categories/--filter` are not supported for APK extraction (apktool decodes everything). The fixture-based tests exercise a fake apktool, not the real Java tool.
 * Electron: unpacked `resources/app` folders are not listed; Chromium `.pak` extension guessing is heuristic.
 * Key verification with a plain (unencrypted) pak index can only probe an encrypted entry; otherwise candidates stay `unverifiable`.
 
