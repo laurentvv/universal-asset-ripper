@@ -3,6 +3,7 @@
 ## Unreleased (lots 1-3)
 
 ### Lot 4 - Ecosystem adoption wave
+- Vendored `morluto/rea` upgraded **6.8.0 → 7.1.0** (breaking 7.x line): `sync-rea.mjs` now excludes upstream `.github` CI machinery and purges files removed upstream (895 stale vendored files incl. 38 inherited workflow files removed); 7 agent skills refreshed (2 new: `rea-artifact-format`, `rea-bug-fix`; `reverse-engineer-anything` gains `desktop-build.md`). Note: building the vendored runtime from source requires the Node version pinned in `rea/.nvmrc` (24.22.1); the built runtime admits Node >= 26.
 - `ripper doctor` now also probes `ilspycmd` (with `.dotnet/tools` install-location fallback) and `apktool`.
 - `docs/ecosystem-catalog.md` refreshed against upstream (2026-12-14 pins): GhidraMCP adoption postponed (Ghidra 12.1.4-only vs our 12.2), new `morluto/awesome-reverse-engineering` entry, ILSpy 11.3 / jadx 1.5.7 / frida 17.31.1 / rea 7.1.0 noted.
 

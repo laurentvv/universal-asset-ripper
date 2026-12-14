@@ -57,6 +57,62 @@ async function copyDir(src, dest, ignoreList = [".git", "node_modules", ".cache"
   }
 }
 
+/**
+ * The copy above only overlays: files removed upstream would survive every
+ * sync. Remove vendored files that the staged upstream tree no longer has.
+ * Returns the removed paths (relative to the vendored root).
+ */
+async function purgeStaleFiles(stagedDir, destDir, ignoreList = [".git", ".github", "node_modules", ".cache"]) {
+  const stagedFiles = new Set();
+  async function walkStaged(dir, rel = "") {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (ignoreList.includes(entry.name)) continue;
+      const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        await walkStaged(path.join(dir, entry.name), relPath);
+      } else {
+        stagedFiles.add(relPath);
+      }
+    }
+  }
+  await walkStaged(stagedDir);
+
+  const removed = [];
+  async function walkDest(dir, rel = "") {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (ignoreList.includes(entry.name)) continue;
+      const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+      const destPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walkDest(destPath, relPath);
+      } else if (!stagedFiles.has(relPath)) {
+        await fs.rm(destPath);
+        removed.push(relPath);
+      }
+    }
+  }
+  await walkDest(destDir);
+  return removed;
+}
+
+/** Recursively delete directories left empty by the purge (ignored dirs skipped). */
+async function pruneEmptyDirs(dir, ignoreList = [".git", ".github", "node_modules", ".cache"]) {
+  let pruned = 0;
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (ignoreList.includes(entry.name) || !entry.isDirectory()) continue;
+    const child = path.join(dir, entry.name);
+    pruned += await pruneEmptyDirs(child, ignoreList);
+    if ((await fs.readdir(child)).length === 0) {
+      await fs.rmdir(child);
+      pruned += 1;
+    }
+  }
+  return pruned;
+}
+
 async function syncSkills(sourceSkillsDir) {
   if (!fsSync.existsSync(sourceSkillsDir)) return [];
   const entries = await fs.readdir(sourceSkillsDir, { withFileTypes: true });
@@ -124,7 +180,18 @@ async function main() {
     await exec("git", ["clone", "--depth", "1", "--branch", targetTag, UPSTREAM_URL, tmpDir]);
 
     console.log(`Syncing files to ./rea...`);
-    await copyDir(tmpDir, REA_DIR, [".git", "node_modules", ".cache"]);
+    // Never vendor upstream CI machinery (.github workflows/actions): GitHub only
+    // runs the repository-root .github/, so these files are inert here and stay
+    // out of the tree on every sync.
+    await copyDir(tmpDir, REA_DIR, [".git", ".github", "node_modules", ".cache"]);
+    const stale = await purgeStaleFiles(tmpDir, REA_DIR);
+    if (stale.length > 0) {
+      console.log(`Purged ${stale.length} stale file(s) removed upstream.`);
+    }
+    const pruned = await pruneEmptyDirs(REA_DIR);
+    if (pruned > 0) {
+      console.log(`Pruned ${pruned} empty directorie(s).`);
+    }
 
     console.log(`Syncing agent skills to .zcode/skills/ and .agents/skills/...`);
     const upstreamSkills = path.join(tmpDir, ".agents", "skills");
