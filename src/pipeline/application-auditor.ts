@@ -7,7 +7,19 @@ import { PeResourceParser } from "../parsers/pe/pe-resource-parser.js";
 import { authenticodeSummary, readAuthenticodeTable, type AuthenticodeSummary } from "../parsers/pe/authenticode.js";
 import { decodeApk, findApktool, parseApktoolManifest } from "../utils/apktool.js";
 import { assertSafeOutputPath, isApkFile } from "../utils/file-utils.js";
+import { decompileAssembly, decompileBaml, findBamlTool, findIlspycmd } from "../utils/ilspy.js";
 import { ApkAdapter } from "../adapters/apk-adapter.js";
+
+export interface ManagedAuditInfo {
+  framework: string;
+  toolAvailable: boolean;
+  decompiled: boolean;
+  decompiledTo?: string;
+  decompiledFileCount?: number;
+  bamlCount?: number;
+  xamlCount?: number;
+  notes: string[];
+}
 
 export interface ExecutableAuditSummary {
   name: string;
@@ -26,6 +38,8 @@ export interface ExecutableAuditSummary {
   entryPointDisassembly: DisassembledInstruction[];
   decompiledFunctions?: Record<string, string>;
   signature?: AuthenticodeSummary;
+  /** Present for .NET assemblies: managed decompilation outcome (ilspycmd, BAML→XAML) */
+  managed?: ManagedAuditInfo;
 }
 
 export interface SiblingDllAuditSummary {
@@ -37,6 +51,8 @@ export interface SiblingDllAuditSummary {
   importedDlls: string[];
   purposeInferred: string;
   decompiledFunctions?: Record<string, string>;
+  /** True when the DLL is a .NET assembly (native export decompilation is skipped) */
+  managed?: boolean;
 }
 
 export interface ConfigFileSummary {
@@ -216,8 +232,9 @@ export class ApplicationAuditor {
     const shouldDecompile = options.decompile !== false;
     if (shouldDecompile) {
       if (decompilerReady) {
-        // Decompile primary executable entrypoint/WinMain
-        if (primary) {
+        // Decompile primary executable entrypoint/WinMain (managed assemblies were
+        // decompiled to C# in auditExecutable — native decompilation would be noise)
+        if (primary && !primary.managed) {
           primary.decompiledFunctions = {};
           try {
             const decResult = await DecompilerRegistry.decompile(primary.fullPath, {
@@ -231,6 +248,7 @@ export class ApplicationAuditor {
         }
         // Decompile key exported functions of plugins
         for (const dll of siblingDlls) {
+          if (dll.managed) continue;
           dll.decompiledFunctions = {};
           for (const fn of dll.exportedFunctions.slice(0, 3)) {
             try {
@@ -523,22 +541,32 @@ export class ApplicationAuditor {
     size: number,
     options: AuditOptions
   ): Promise<ExecutableAuditSummary> {
-    // 1. Strings: discover CLI switches
-    const strings = await DecompilerRegistry.extractStrings(fullPath, 4);
+    // 1. Strings: discover CLI switches (binutils missing → honest empty inventory)
     const cliFlags: string[] = [];
-    const flagRegex = /^-{1,2}[a-zA-Z0-9_-]{2,}/;
-    for (const s of strings) {
-      if (flagRegex.test(s) && !cliFlags.includes(s) && s.length < 40) {
-        cliFlags.push(s);
-        if (cliFlags.length >= 50) break;
+    try {
+      const strings = await DecompilerRegistry.extractStrings(fullPath, 4);
+      const flagRegex = /^-{1,2}[a-zA-Z0-9_-]{2,}/;
+      for (const s of strings) {
+        if (flagRegex.test(s) && !cliFlags.includes(s) && s.length < 40) {
+          cliFlags.push(s);
+          if (cliFlags.length >= 50) break;
+        }
       }
+    } catch {
+      // no binutils on PATH: CLI flag discovery is skipped
     }
 
     // 2. Imports & Symbols
-    const symbolsResult = await DecompilerRegistry.dumpSymbols(fullPath);
+    let importedFunctionCount = 0;
     const importedDllsSet = new Set<string>();
-    for (const s of symbolsResult.symbols) {
-      if (s.section) importedDllsSet.add(s.section);
+    try {
+      const symbolsResult = await DecompilerRegistry.dumpSymbols(fullPath);
+      importedFunctionCount = symbolsResult.totalCount;
+      for (const s of symbolsResult.symbols) {
+        if (s.section) importedDllsSet.add(s.section);
+      }
+    } catch {
+      // no binutils on PATH: import inventory is skipped
     }
 
     // 3. PE resources
@@ -546,6 +574,7 @@ export class ApplicationAuditor {
     let iconCount = 0;
     let hasManifest = false;
     let arch: string | undefined;
+    let managed: ManagedAuditInfo | undefined;
 
     try {
       const peInfo = await PeResourceParser.parse(fullPath);
@@ -554,20 +583,25 @@ export class ApplicationAuditor {
         dialogCount = peInfo.resources.filter((r) => r.typeName === "RT_DIALOG").length;
         iconCount = peInfo.resources.filter((r) => r.typeName === "RT_GROUP_ICON" || r.typeName === "RT_ICON").length;
         hasManifest = peInfo.resources.some((r) => r.typeName === "RT_MANIFEST");
+        if (peInfo.framework === ".NET") {
+          managed = await this.auditManagedAssembly(fullPath, options);
+        }
       }
     } catch {
       // ignore
     }
 
-    // 4. Disassemble EntryPoint
+    // 4. Disassemble EntryPoint (managed assemblies carry CIL, not machine code — skip)
     let entryPointDisassembly: DisassembledInstruction[] = [];
-    try {
-      const disRes = await DecompilerRegistry.disassemble(fullPath, {
-        count: options.disassembleCount ?? 15
-      });
-      entryPointDisassembly = disRes.instructions;
-    } catch {
-      // ignore
+    if (!managed) {
+      try {
+        const disRes = await DecompilerRegistry.disassemble(fullPath, {
+          count: options.disassembleCount ?? 15
+        });
+        entryPointDisassembly = disRes.instructions;
+      } catch {
+        // ignore
+      }
     }
 
     // 5. Authenticode signature (certificate table + PKCS#7, digest + signature checks)
@@ -588,13 +622,76 @@ export class ApplicationAuditor {
       isPrimary: false,
       cliFlags,
       importedDlls: Array.from(importedDllsSet),
-      importedFunctionCount: symbolsResult.totalCount,
+      importedFunctionCount,
       dialogCount,
       iconCount,
       hasManifest,
       entryPointDisassembly,
-      signature
+      signature,
+      ...(managed ? { managed } : {})
     };
+  }
+
+  /**
+   * Managed (.NET) branch: recover C# sources via ilspycmd project mode and WPF XAML
+   * via the BAML→XAML companion tool. Every sub-step degrades honestly when its tool
+   * is missing; entry-point disassembly is skipped by the caller (CIL, not machine code).
+   */
+  private static async auditManagedAssembly(
+    fullPath: string,
+    options: AuditOptions
+  ): Promise<ManagedAuditInfo> {
+    const notes: string[] = [];
+    const info: ManagedAuditInfo = { framework: ".NET", toolAvailable: false, decompiled: false, notes };
+
+    if (options.decompile !== false) {
+      const ilspycmd = await findIlspycmd();
+      if (ilspycmd) {
+        info.toolAvailable = true;
+        try {
+          const outDir = options.outputDir
+            ? path.join(
+                path.resolve(options.outputDir),
+                "decompiled-dotnet",
+                path.basename(fullPath, path.extname(fullPath))
+              )
+            : path.join(path.dirname(fullPath), `.${path.basename(fullPath)}-ilspy`);
+          const { files } = await decompileAssembly(fullPath, outDir);
+          info.decompiled = true;
+          info.decompiledTo = outDir;
+          info.decompiledFileCount = files.length;
+        } catch (e) {
+          notes.push(`ilspycmd decompilation failed: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      } else {
+        notes.push("ilspycmd not found: C# sources were not recovered (dotnet tool install -g ilspycmd)");
+      }
+    }
+
+    const bamlTool = await findBamlTool(process.cwd());
+    if (bamlTool) {
+      try {
+        const bamlOut = options.outputDir
+          ? path.join(
+              path.resolve(options.outputDir),
+              "baml-xaml",
+              path.basename(fullPath, path.extname(fullPath))
+            )
+          : path.join(path.dirname(fullPath), `.${path.basename(fullPath)}-xaml`);
+        const res = await decompileBaml(fullPath, bamlOut, process.cwd());
+        info.bamlCount = res.bamlCount;
+        info.xamlCount = res.xamlCount;
+        if (res.bamlCount > 0) {
+          notes.push(`${res.xamlCount}/${res.bamlCount} BAML entries decompiled to XAML`);
+        }
+      } catch (e) {
+        notes.push(`BAML extraction failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    } else {
+      notes.push("BAML→XAML tool unavailable (build tools/baml2xaml and set BAMLTOOL_PATH, or install the .NET SDK)");
+    }
+
+    return info;
   }
 
   private static async auditDll(
@@ -603,15 +700,19 @@ export class ApplicationAuditor {
     size: number,
     _options: AuditOptions
   ): Promise<SiblingDllAuditSummary> {
-    const symbolsResult = await DecompilerRegistry.dumpSymbols(fullPath);
     const exportedFunctions: string[] = [];
     const importedDllsSet = new Set<string>();
 
-    for (const s of symbolsResult.symbols) {
-      if (s.kind === "function" || s.kind === "export") {
-        exportedFunctions.push(s.name);
+    try {
+      const symbolsResult = await DecompilerRegistry.dumpSymbols(fullPath);
+      for (const s of symbolsResult.symbols) {
+        if (s.kind === "function" || s.kind === "export") {
+          exportedFunctions.push(s.name);
+        }
+        if (s.section) importedDllsSet.add(s.section);
       }
-      if (s.section) importedDllsSet.add(s.section);
+    } catch {
+      // no binutils on PATH: export/import inventory is skipped
     }
 
     let purposeInferred = "Dynamic Link Library";
@@ -621,6 +722,15 @@ export class ApplicationAuditor {
     else if (lower.includes("export")) purposeInferred = "Document Export Engine";
     else if (lower.includes("convert")) purposeInferred = "Data Conversion Tool";
 
+    // Managed DLLs export no native functions; native decompilation is skipped for them
+    let managed = false;
+    try {
+      const peInfo = await PeResourceParser.parse(fullPath);
+      managed = peInfo?.framework === ".NET";
+    } catch {
+      // assume native
+    }
+
     return {
       name: path.basename(fullPath),
       relativePath: relPath,
@@ -628,7 +738,8 @@ export class ApplicationAuditor {
       sizeBytes: size,
       exportedFunctions,
       importedDlls: Array.from(importedDllsSet),
-      purposeInferred
+      purposeInferred,
+      managed
     };
   }
 
@@ -671,6 +782,24 @@ export class ApplicationAuditor {
       }
       for (const note of a.notes) lines.push(`- **Note:** ${note}`);
       lines.push("");
+    }
+
+    const managedExecutables = report.executables.filter((e) => e.managed);
+    if (managedExecutables.length > 0) {
+      lines.push("## .NET Managed Assemblies");
+      for (const exe of managedExecutables) {
+        const m = exe.managed!;
+        lines.push(`### ${exe.name}`);
+        lines.push(`- **Framework:** ${m.framework}`);
+        lines.push(
+          `- **C# decompilation:** ${m.decompiled ? `succeeded (${m.decompiledFileCount ?? "?"} files → \`${m.decompiledTo}\`)` : m.toolAvailable ? "attempted but failed" : "ilspycmd not available"}`
+        );
+        if (m.bamlCount !== undefined) {
+          lines.push(`- **BAML → XAML:** ${m.xamlCount ?? 0}/${m.bamlCount} entries`);
+        }
+        for (const note of m.notes) lines.push(`- **Note:** ${note}`);
+        lines.push("");
+      }
     }
 
     if (report.primaryExecutable) {

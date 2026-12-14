@@ -4,9 +4,12 @@ import * as path from "node:path";
 import * as os from "node:os";
 
 // Any execFile of a fake "apktool.exe" is redirected to the fake node script, which
-// behaves like `apktool d` over store-only fixtures. Other spawns are untouched.
+// behaves like `apktool d` over store-only fixtures. Other spawns are untouched. The
+// custom promisify symbol is re-attached: `promisify(redirect)` in src/utils/exec.ts
+// loses node's built-in one and would otherwise resolve with empty stdout/stderr.
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
+  const util = await import("node:util");
   const { fileURLToPath } = await import("node:url");
   const script = fileURLToPath(new URL("./helpers/fake-apktool.mjs", import.meta.url));
   type ExecFileCb = Parameters<typeof actual.execFile>[3];
@@ -15,6 +18,23 @@ vi.mock("node:child_process", async (importOriginal) => {
     /apktool(\.exe)?$/i.test(file)
       ? actual.execFile(process.execPath, [script, ...args], opts, cb)
       : actual.execFile(file, args, opts, cb);
+  (redirect as unknown as Record<symbol, unknown>)[util.promisify.custom] = (
+    file: string,
+    args: string[],
+    opts: ExecFileOpts
+  ): Promise<{ stdout: string; stderr: string }> =>
+    new Promise((resolve, reject) => {
+      redirect(file, args, opts, (err, stdout, stderr) => {
+        if (err) {
+          const enriched = err as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
+          enriched.stdout = String(stdout ?? "");
+          enriched.stderr = String(stderr ?? "");
+          reject(enriched);
+        } else {
+          resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
+        }
+      });
+    });
   return {
     ...actual,
     execFile: redirect as typeof actual.execFile

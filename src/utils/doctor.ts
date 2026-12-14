@@ -1,7 +1,6 @@
-import { existsSync } from "node:fs";
-import * as path from "node:path";
 import { DecompilerRegistry } from "../decompiler/decompiler-registry.js";
 import { findAssetRipper } from "./assetripper.js";
+import { findIlspycmd } from "./ilspy.js";
 import { runTool } from "./exec.js";
 
 export interface DoctorCheck {
@@ -26,23 +25,6 @@ async function probeVersion(command: string): Promise<string | null> {
   } catch {
     return null;
   }
-}
-
-/**
- * Locate the ilspycmd .NET global tool even when it is not on PATH
- * (default install location: <user>/.dotnet/tools/ilspycmd[.exe]).
- */
-function findIlspycmd(env: NodeJS.ProcessEnv): string | null {
-  const home = env.USERPROFILE || env.HOME;
-  if (!home) return null;
-  const exe = process.platform === "win32" ? "ilspycmd.exe" : "ilspycmd";
-  const candidate = path.join(home, ".dotnet", "tools", exe);
-  try {
-    if (existsSync(candidate)) return candidate;
-  } catch {
-    // ignore
-  }
-  return null;
 }
 
 /** Check the Node.js version and the optional external tools; only Node.js >= 22 is required */
@@ -105,7 +87,7 @@ export async function runDoctor(env: NodeJS.ProcessEnv = process.env): Promise<D
 
   // Managed code & packaging tools
   const ilspyVersion = await probeVersion("ilspycmd");
-  const ilspyPath = ilspyVersion === null ? findIlspycmd(env) : undefined;
+  const ilspyPath = ilspyVersion === null ? await findIlspycmd(env) : undefined;
   checks.push({
     name: "ilspycmd",
     found: ilspyVersion !== null || ilspyPath !== null,

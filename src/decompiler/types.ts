@@ -1,7 +1,7 @@
 /**
  * Supported decompiler and disassembler backends.
  */
-export type DecompilerBackendType = "ghidra" | "cutter" | "hopper" | "ida" | "binutils" | "auto";
+export type DecompilerBackendType = "ghidra" | "cutter" | "hopper" | "ida" | "binutils" | "ilspy" | "auto";
 
 export interface DecompilerCapabilities {
   disassembly: boolean;

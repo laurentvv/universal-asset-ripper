@@ -3,9 +3,9 @@ import { DecompilerRegistry } from "../src/decompiler/decompiler-registry.js";
 import { BinutilsBackend } from "../src/decompiler/backends/binutils-backend.js";
 
 describe("Decompiler Registry & Engines", { timeout: 15000 }, () => {
-  it("discovers all 5 backends with metadata and capabilities", async () => {
+  it("discovers all 6 backends with metadata and capabilities", async () => {
     const backends = await DecompilerRegistry.getAvailableBackends();
-    expect(backends.length).toBe(5);
+    expect(backends.length).toBe(6);
     const ids = backends.map((b) => b.id);
     expect(ids).toContain("ghidra");
     expect(ids).toContain("cutter");

@@ -438,7 +438,7 @@ export function createMcpServer(): Server {
               },
               backend: {
                 type: "string",
-                enum: ["auto", "ghidra", "cutter", "ida"],
+                enum: ["auto", "ghidra", "cutter", "ida", "ilspy"],
                 description: "Decompiler engine to use"
               }
             },

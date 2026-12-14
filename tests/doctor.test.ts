@@ -22,6 +22,7 @@ describe("doctor", { timeout: 15000 }, () => {
       "hopper",
       "ida",
       "binutils",
+      "ilspy",
       "ilspycmd",
       "apktool"
     ]);
@@ -33,7 +34,9 @@ describe("doctor", { timeout: 15000 }, () => {
   });
 
   it("reports ilspycmd and apktool as not found on an empty PATH", async () => {
-    const report = await runDoctor({ PATH: "" });
+    // USERPROFILE/HOME point away from the real profile so a locally installed
+    // ~/.dotnet/tools/ilspycmd cannot flip the assertion machine-dependently.
+    const report = await runDoctor({ PATH: "", USERPROFILE: "Z:\\nonexistent-uar", HOME: "/nonexistent-uar" });
     const ilspy = report.checks.find((c) => c.name === "ilspycmd")!;
     const apktool = report.checks.find((c) => c.name === "apktool")!;
     expect(ilspy.found).toBe(false);

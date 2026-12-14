@@ -15,6 +15,9 @@ This guide covers setup, capabilities, environment variables, CLI commands, and 
 | **Cutter / Rizin** | C++ / Qt / Rizin engine | ✔ | ✔ (Ghidra/rz-ghidra) | ✔ | ✔ | ✖ (Stand-alone app / winget) |
 | **Hopper Disassembler** | Objective-C / macOS / Linux / Win | ✔ | ✔ (Pseudo-C) | ✔ | ✔ | ✖ (Commercial) |
 | **IDA Pro / Free** | Native C++ / Hex-Rays | ✔ | ✔ (Hex-Rays) | ✔ | ✔ | ✖ (Commercial / Free tier) |
+| **ILSpy** (`ilspycmd`) | Managed .NET (CIL → C#) | ✖ | ✔ (C# project) | ✖ | ✖ | ✖ (`dotnet tool install -g ilspycmd`) |
+
+ILSpy is **never auto-selected**: it serves managed .NET assemblies only (explicit `--backend ilspy`, or `ripper audit`'s `.NET` branch). Native binaries keep going through Ghidra/Cutter/IDA.
 
 ---
 
