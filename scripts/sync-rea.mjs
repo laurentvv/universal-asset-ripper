@@ -60,9 +60,11 @@ async function copyDir(src, dest, ignoreList = [".git", "node_modules", ".cache"
 /**
  * The copy above only overlays: files removed upstream would survive every
  * sync. Remove vendored files that the staged upstream tree no longer has.
+ * "dist" is ignored too so a locally built runtime (git-ignored, built via
+ * `npm run build:cached` inside rea/) survives syncs like node_modules does.
  * Returns the removed paths (relative to the vendored root).
  */
-async function purgeStaleFiles(stagedDir, destDir, ignoreList = [".git", ".github", "node_modules", ".cache"]) {
+async function purgeStaleFiles(stagedDir, destDir, ignoreList = [".git", ".github", "node_modules", ".cache", "dist"]) {
   const stagedFiles = new Set();
   async function walkStaged(dir, rel = "") {
     const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -88,7 +90,7 @@ async function purgeStaleFiles(stagedDir, destDir, ignoreList = [".git", ".githu
       if (entry.isDirectory()) {
         await walkDest(destPath, relPath);
       } else if (!stagedFiles.has(relPath)) {
-        await fs.rm(destPath);
+        await fs.rm(destPath, { force: true });
         removed.push(relPath);
       }
     }
@@ -98,7 +100,7 @@ async function purgeStaleFiles(stagedDir, destDir, ignoreList = [".git", ".githu
 }
 
 /** Recursively delete directories left empty by the purge (ignored dirs skipped). */
-async function pruneEmptyDirs(dir, ignoreList = [".git", ".github", "node_modules", ".cache"]) {
+async function pruneEmptyDirs(dir, ignoreList = [".git", ".github", "node_modules", ".cache", "dist"]) {
   let pruned = 0;
   const entries = await fs.readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
@@ -117,17 +119,21 @@ async function syncSkills(sourceSkillsDir) {
   if (!fsSync.existsSync(sourceSkillsDir)) return [];
   const entries = await fs.readdir(sourceSkillsDir, { withFileTypes: true });
   const synced = [];
+  const ignoreList = [".git", ".github", "node_modules", ".cache"];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const skillSrc = path.join(sourceSkillsDir, entry.name);
-    // Copy to .zcode/skills
+    // Copy to .zcode/skills (tracked home; new files under the git-ignored .zcode/
+    // root must be force-added at commit time)
     const zcodeDest = path.join(ZCODE_SKILLS_DIR, entry.name);
-    await copyDir(skillSrc, zcodeDest);
+    await copyDir(skillSrc, zcodeDest, ignoreList);
 
-    // Copy to .agents/skills if the folder exists
+    // Copy to .agents/skills if the folder exists (agent-local state, git-ignored by design)
     if (fsSync.existsSync(AGENTS_SKILLS_DIR)) {
       const agentsDest = path.join(AGENTS_SKILLS_DIR, entry.name);
-      await copyDir(skillSrc, agentsDest);
+      await copyDir(skillSrc, agentsDest, ignoreList);
+    } else {
+      console.log(`  (skipping .agents/skills copy: ${AGENTS_SKILLS_DIR} does not exist)`);
     }
     synced.push(entry.name);
   }

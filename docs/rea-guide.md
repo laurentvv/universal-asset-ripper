@@ -221,7 +221,7 @@ npm run sync:rea -- --force
 1. **Upstream Tag Discovery:** Inspects remote git tags on `morluto/rea` and compares them with the local vendored version in `rea/package.json`.
 2. **Shallow Staging Clone:** Fetches only the required target tag/ref into an ephemeral staging area.
 3. **Vendored Tree Refresh:** Syncs the fresh engine source, bridges, docs, and configurations into `./rea/` (excluding `.git`, `.github` — upstream CI machinery is never vendored — and `node_modules`), then **purges files removed upstream** and prunes the emptied directories.
-4. **Agent Skills Synchronization:** Automatically updates the official skills (`reverse-engineer-anything`, `rea-analysis-optimization`, etc.) in [`.zcode/skills/`](../.zcode/skills/) and `.agents/skills/`.
+4. **Agent Skills Synchronization:** Automatically updates the official skills (`reverse-engineer-anything`, `rea-analysis-optimization`, etc.) in [`.zcode/skills/`](../.zcode/skills/) — the committed home; new files must be force-added at commit time because `.zcode/` is git-ignored — and mirrors them to `.agents/skills/` (agent-local state, git-ignored by design, never committed).
 5. **Post-Sync Verification:** Prompts to run `npm test` and `npm run lint` on the parent repository.
 
 ---
