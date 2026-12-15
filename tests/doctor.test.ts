@@ -26,7 +26,8 @@ describe("doctor", { timeout: 15000 }, () => {
       "ilspy",
       "rewind",
       "ilspycmd",
-      "apktool"
+      "apktool",
+      "droidasc"
     ]);
     const node = report.checks[0];
     expect(node.found).toBe(true);

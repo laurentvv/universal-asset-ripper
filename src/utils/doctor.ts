@@ -106,5 +106,14 @@ export async function runDoctor(env: NodeJS.ProcessEnv = process.env): Promise<D
     hint: "Optional, needed for Android APK decode (manifest, resources, assets): https://apktool.org (scoop install apktool on Windows, brew install apktool on macOS)"
   });
 
+  const droidascVersion = await probeVersion("droidasc");
+  checks.push({
+    name: "droidasc",
+    found: droidascVersion !== null,
+    required: false,
+    version: droidascVersion ?? undefined,
+    hint: "Optional, fast Android xref/point-decompile lane for 'ripper android-xref': uv tool install droidasc"
+  });
+
   return { ok: checks.filter((c) => c.required).every((c) => c.found), checks };
 }

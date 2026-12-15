@@ -9,6 +9,7 @@ import { ReaBridge } from "../rea/rea-bridge.js";
 import { runMcpServer, setAllowedRoots } from "../mcp/server.js";
 import { ASSET_CATEGORIES } from "../types/index.js";
 import { runDoctor } from "../utils/doctor.js";
+import { findDroidasc, droidascFindRefs, droidascGetClass, droidascGetManifest, type DroidascRefKind } from "../utils/droidasc.js";
 import { validateCategories } from "../utils/file-utils.js";
 import { DecompilerRegistry } from "../decompiler/decompiler-registry.js";
 import type { DecompilerBackendType } from "../decompiler/types.js";
@@ -35,6 +36,18 @@ function failCommand(spinner: ReturnType<typeof ora>, json: boolean | undefined,
     console.error(message);
   } else {
     spinner.fail(message);
+  }
+  process.exit(1);
+}
+
+/**
+ * Report a fatal error for commands without a spinner
+ */
+function failSimple(json: boolean | undefined, message: string): void {
+  if (json) {
+    console.error(message);
+  } else {
+    console.error(message);
   }
   process.exit(1);
 }
@@ -650,6 +663,79 @@ program
       console.log();
     } catch (err: unknown) {
       failCommand(spinner, opts.json, `Directory audit failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+
+// Commands: android-xref / android-class / android-manifest (droidasc fast lane)
+program
+  .command("android-xref <apk> <kind> <query>")
+  .description("Fast cross-reference search in an APK via droidasc (string|type|extends|impl|method|field) — jadx stays the whole-tree export lane")
+  .option("--threads <n>", "Worker threads for droidasc", "8")
+  .option("--json", "Print structured refs as JSON")
+  .option("--timeout-seconds <s>", "Per-command timeout in seconds", "120")
+  .action(async (apk: string, kind: string, query: string, opts: { threads: string; json?: boolean; timeoutSeconds: string }) => {
+    const validKinds = ["string", "type", "extends", "impl", "method", "field"];
+    if (!validKinds.includes(kind)) {
+      failSimple(opts.json, `Invalid kind '${kind}'. Valid: ${validKinds.join(", ")}`);
+      return;
+    }
+    const executable = await findDroidasc();
+    if (!executable) {
+      failSimple(opts.json, "droidasc is not installed or configured. Install it with 'uv tool install droidasc' or set DROIDASC_COMMAND.");
+      return;
+    }
+    try {
+      const refs = await droidascFindRefs(executable, apk, kind as DroidascRefKind, query, {
+        threads: Number(opts.threads),
+        timeoutMs: Number(opts.timeoutSeconds) * 1000
+      });
+      if (opts.json) {
+        printJson({ apk, kind, query, count: refs.length, refs });
+      } else if (refs.length === 0) {
+        console.log(chalk.yellow(`No references found for '${query}' (${kind}).`));
+      } else {
+        for (const ref of refs) {
+          console.log(`  ${chalk.cyan(ref.dex)}  ${ref.target}${ref.matched ? chalk.gray(`  matched=(${ref.matched})`) : ""}`);
+        }
+        console.log(chalk.bold(`\n${refs.length} reference(s).`));
+      }
+    } catch (err: unknown) {
+      failSimple(opts.json, `android-xref failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+
+program
+  .command("android-class <apk> <class>")
+  .description("Decompile a single class from an APK to Java via droidasc (point query; jadx for full export)")
+  .option("--timeout-seconds <s>", "Per-command timeout in seconds", "120")
+  .action(async (apk: string, className: string, opts: { timeoutSeconds: string }) => {
+    const executable = await findDroidasc();
+    if (!executable) {
+      failSimple(false, "droidasc is not installed or configured. Install it with 'uv tool install droidasc' or set DROIDASC_COMMAND.");
+      return;
+    }
+    try {
+      const source = await droidascGetClass(executable, apk, className, Number(opts.timeoutSeconds) * 1000);
+      console.log(source);
+    } catch (err: unknown) {
+      failSimple(false, `android-class failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+
+program
+  .command("android-manifest <apk>")
+  .description("Decode an APK's AndroidManifest.xml via droidasc")
+  .option("--timeout-seconds <s>", "Per-command timeout in seconds", "60")
+  .action(async (apk: string, opts: { timeoutSeconds: string }) => {
+    const executable = await findDroidasc();
+    if (!executable) {
+      failSimple(false, "droidasc is not installed or configured. Install it with 'uv tool install droidasc' or set DROIDASC_COMMAND.");
+      return;
+    }
+    try {
+      console.log(await droidascGetManifest(executable, apk, Number(opts.timeoutSeconds) * 1000));
+    } catch (err: unknown) {
+      failSimple(false, `android-manifest failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   });
 
