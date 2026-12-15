@@ -2,6 +2,10 @@
 
 ## Unreleased (lots 1-3)
 
+### Lot 4 - Ecosystem adoption wave
+- `ripper doctor` now also probes `ilspycmd` (with `.dotnet/tools` install-location fallback) and `apktool`.
+- `docs/ecosystem-catalog.md` refreshed against upstream (2026-12-14 pins): GhidraMCP adoption postponed (Ghidra 12.1.4-only vs our 12.2), new `morluto/awesome-reverse-engineering` entry, ILSpy 11.3 / jadx 1.5.7 / frida 17.31.1 / rea 7.1.0 noted.
+
 ### Lot 3 - Hardening and tooling
 - Complete vendored `morluto/rea` (v6.8.0, 2026-10-25) integrated into `rea/` with multi-platform bridges (Ghidra, Jadx, Hopper, Cutter, Swift LLDB/UI), docs, and `npm run rea` entrypoint.
 - Automated upstream sync tool (`scripts/sync-rea.mjs`, `npm run sync:rea:check`, `npm run sync:rea`) to track upstream releases and refresh vendored sources and agent skills.

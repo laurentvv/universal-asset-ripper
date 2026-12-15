@@ -295,7 +295,7 @@ The test suite validates parser accuracy against synthetically generated binary 
 npm test
 ```
 
-Check your environment (Node.js, repak, AssetRipper, rea) with `ripper doctor` (`--json` for machine-readable output).
+Check your environment (Node.js, repak, AssetRipper, rea, the decompiler engines, `ilspycmd` and `apktool`) with `ripper doctor` (`--json` for machine-readable output).
 
 ---
 

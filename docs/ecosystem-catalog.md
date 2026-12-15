@@ -3,29 +3,32 @@
 > Survey of 20 external tools (shared 2026-11-07), triaged against what this
 > repository already ships. Upstream READMEs and repo metadata were fetched on
 > **2026-11-07** to `.scratch/ecosystem-2026-11-07/` (git-ignored evidence, one
-> directory per tool). Versions cited are the latest release tags at fetch
-> time. Companion docs: [decompiler-guide.md](decompiler-guide.md),
+> directory per tool). **Refreshed 2026-12-14** against the same sources
+> (evidence: `.scratch/ecosystem-refresh-2026-12-14.md`, git-ignored) — new
+> pins in the table at the bottom; verdict changes flagged inline.
+> Companion docs: [decompiler-guide.md](decompiler-guide.md),
 > [rea-guide.md](rea-guide.md), [workflow-clean-room-reimplementation.md](workflow-clean-room-reimplementation.md).
 
 ---
 
 ## Verdict at a glance
 
-| Verdict | Tool | Latest release (2026-11-07) | Rationale |
+| Verdict | Tool | Latest release (refresh 2026-12-14) | Rationale |
 | :-- | :-- | :-- | :-- |
-| **Adopt** | GhidraMCP (LaurieWired) | 2.0 | MCP server for Ghidra, incl. headless PyGhidra mode — agent-driven Ghidra sessions next to our own `ripper mcp`. |
-| **Adopt** | Hex-Rays IDA MCP (official) | — (repo) | Official IDA MCP server; `ida-pro-mcp` itself recommends it over itself. |
+| **Postponed** (was Adopt) | GhidraMCP (LaurieWired) | 2.0 (2026-10-10, unchanged) | Still requires Ghidra **12.1.4**; our bridge runs Ghidra 12.2. No upstream commit since 2026-10-10, zero 12.2-compat issues filed. Revisit when a 12.2-compatible release ships (see §A.1). |
+| **Adopt** | Hex-Rays IDA MCP (official) | v20261207.0.1 (2026-12-07) | Official IDA MCP server now ships date-stamped releases; latest adds an opencode plugin by mrexodia — the two IDA MCP servers are converging. |
 | **Adopt** | ida-pro-mcp (mrexodia) | 1.4.0 | Fallback when IDA < 9.4; requires idalib activation. |
 | **Adopt** | Apktool | v3.0.3 | Decodes APK resources/manifest/raw assets — the Android packaging layer our native parsers and rea's jadx bridge do not cover. |
-| **Adopt** | ILSpy (`ilspycmd`) | v11.2 | Headless .NET decompiler for Unity Mono `Assembly-CSharp.dll` → C# source. |
+| **Adopt** | ILSpy (`ilspycmd`) | v11.3 (ilspycmd 11.3.0.10298) | Headless .NET decompiler for Unity Mono `Assembly-CSharp.dll` → C# source; 11.3 (2026-12-12) is a security release with XML/PDB sidecars. |
 | **Adopt** | Speedrunlab self-learning loop | no releases (skill) | Parity-checklist methodology upgrade for our `clean-room-port` skill. |
-| **Adopt** | zhuyansen/awesome-ai-reverse-engineering | — (list) | Closest live replacement for the dead `wtsxDev` list; 122 graded repos incl. REA, GhidraMCP, IDA MCP. |
-| Covered | rea (morluto) | rea-agents-6.8.0 | Vendored at v6.8.0 = latest upstream; `npm run sync:rea:check` tracks it. |
-| Covered | Ghidra | 12.2 | Bridged via `rea/bridge/ghidra` + native Sleigh engine in `ripper audit`; note GhidraMCP pins 12.1.4. |
-| Covered | jadx | v1.5.6 | `rea/bridge/android/ReaJadxBridge.java`. |
-| Covered | Frida | 17.26.2 | rea runtime observation + ecosystem table in README. |
-| Covered | mitmproxy | v12.3.1 | `rea/bridge/mitmproxy`. |
-| Covered | rizin | v0.9.1 | Cutter/rizin backend (decompiler-guide §2.C). |
+| **Adopt** | zhuyansen/awesome-ai-reverse-engineering | — (list, regen 2026-12-13) | Closest live replacement for the dead `wtsxDev` list; 116 graded repos incl. REA, GhidraMCP, IDA MCP, jadx-ai-mcp. |
+| **Adopt** | morluto/awesome-reverse-engineering | — (list, CC0) | NEW 2026-12-14: ~180 link-checked entries in 19 categories; strong Game-RE and MCP-for-RE sections (see §A.7). |
+| Covered | rea (morluto) | rea-agents-7.1.0 (2026-12-09) | Vendored at **6.8.0** = outdated; upstream moved to a breaking 7.x line (agent budgets, paged Evidence, .NET/BAML deepening). Sync tracked by `npm run sync:rea:check`. |
+| Covered | Ghidra | 12.2 (unchanged) | Bridged via `rea/bridge/ghidra` + native Sleigh engine in `ripper audit`; note GhidraMCP pins 12.1.4. |
+| Covered | jadx | v1.5.7 (2026-11-18, security: JDK "Java4Shell" CVE-2026-114938) | `rea/bridge/android/ReaJadxBridge.java`. |
+| Covered | Frida | 17.31.1 (2026-12-08) | rea runtime observation + ecosystem table in README. |
+| Covered | mitmproxy | v12.3.1 (unchanged) | `rea/bridge/mitmproxy`. |
+| Covered | rizin | v0.9.1 (unchanged) | Cutter/rizin backend (decompiler-guide §2.C). |
 | Covered | Hopper | — | `rea/bridge/hopper_bridge.py`. |
 | Reject | radare2 | 6.2.6 | rizin is its fork and already the integrated engine; duplicate. |
 | Reject | x64dbg | 2026.05.27 | GUI-only manual debugger; our pipeline is headless, runtime observation goes through rea (LLDB tracer, pwndbg/pwntools). |
@@ -41,7 +44,13 @@
 
 ## A. Adopt — integration notes
 
-### A.1 GhidraMCP 2.0 (Apache-2.0, LaurieWired)
+### A.1 GhidraMCP 2.0 (Apache-2.0, LaurieWired) — **POSTPONED**
+
+> Refresh 2026-12-14: adoption is postponed. GhidraMCP 2.0 (last commit
+> 2026-10-10) still targets Ghidra **12.1.4** only, while this repository
+> bridges Ghidra 12.2 — no compatible release exists yet and not even a
+> 12.2-compat issue has been filed upstream. The integration notes below are
+> kept for the day a compatible build ships.
 
 MCP server + Ghidra plugin: decompile, rename methods/data, list
 methods/classes/imports/exports — the interactive counterpart to our batch
@@ -71,6 +80,9 @@ uvx --python 3.13 --from "ghidra-mcp[headless] @ git+https://github.com/LaurieWi
 
 - **Primary — [HexRaysSA/ida-mcp](https://github.com/HexRaysSA/ida-mcp)**:
   IDA 9.4+, headless worker on idalib, GUI bridging via plugin.
+  Refresh 2026-12-14: now ships date-stamped releases (series
+  `v2026xxxx.x.x`, latest `v20261207.0.1` adding an opencode plugin by
+  mrexodia — the two IDA MCP servers are converging).
   ```bash
   uvx ida-hcli mcp install          # installs GUI plugin + agent plugins
   ```
@@ -111,6 +123,12 @@ dotnet tool install -g ilspycmd
 ilspycmd -p -o ./decompiled ./Assembly-CSharp.dll    # -p = whole project mode
 ```
 
+Refresh 2026-12-14: ILSpy v11.3 (ilspycmd NuGet 11.3.0.10298) is a
+security-focused release (malformed-metadata hardening) that adds package
+XML + PDB sidecars and requires the .NET 10 runtime. Its guidance for
+untrusted assemblies: do not whole-project-decompile on Windows — prefer a
+disposable non-Windows VM.
+
 Also ships PowerShell cmdlets and an Avalonia GUI. dnSpy upstream is
 **archived since 2020-12-20** — use the dnSpyex fork when a debugging GUI is
 really needed.
@@ -131,8 +149,29 @@ fix-recipes for approval. Install as a companion skill next to
 ### A.6 zhuyansen/awesome-ai-reverse-engineering
 
 The linked `wtsxDev` list is gone (404). This is the closest live equivalent:
-122 agent-RE repos individually read and security-graded (Ghidra MCP, IDA Pro
+agent-RE repos individually read and security-graded (Ghidra MCP, IDA Pro
 MCP, jadx, Frida, skills, REA) — a mining source for future tool evaluations.
+Refresh 2026-12-14: 116 repos / 5 categories, data regenerated 2026-12-13;
+notable: reverse-skill (46k★), jadx-ai-mcp (3.1k★, JADX plugin with embedded
+MCP server).
+
+### A.7 morluto/awesome-reverse-engineering (added 2026-12-14)
+
+Curated CC0 awesome-list (~180 entries, 19 categories, weekly automated link
+checks) from the REA author — effectively a vetted, link-checked index of the
+same ecosystem this catalog covers. Kept as a mining source; the directly
+relevant finds:
+
+- **Game-RE section** (aligned with our adapters): AssetRipper, FModel,
+  UModel, GDRE Tools, Il2CppDumper/Cpp2IL, Source 2 Viewer, vgmstream — plus
+  a pointer to a companion list, "Awesome Game File Format Reversing".
+- **MCP-for-RE section**: official WinDbg MCP (built into WinDbg
+  1.2610.1001.0+), radare2 MCP, JADX-AI-MCP, Chrome DevTools MCP, Binary
+  Ninja MCP (headless needs a paid license).
+- **Agent-oriented patterns to watch**: Fission (decompiler exposing a
+  versioned JSON output contract for agents — a pattern reference for our
+  MCP orchestrator), hexvero (Electron triage CLI + MCP server), WhatsABI
+  (TypeScript ABI inference from bytecode).
 
 ---
 
@@ -193,3 +232,27 @@ Each verdict is backed by the fetched upstream README under
 | WerWolv/ImHex | v1.38.1 | 2025-12-21 |
 | EpicGames/raddebugger | v0.9.29-alpha | 2026-09-30 |
 | x64dbg/x64dbg | 2026.05.27 | 2026-05-27 |
+
+## Version pins at refresh time (2026-12-14)
+
+Evidence: `.scratch/ecosystem-refresh-2026-12-14.md` (git-ignored; GitHub REST
+API + NuGet flat-container + frida.re/news, captured 2026-12-14). Note: the
+`rea-agents-6.8.0` release object disappeared from the upstream releases API —
+only 6.10.1 / 7.0.0 / 7.1.0 are listed now.
+
+| Repo | Latest release | Published | Changed since survey |
+| :-- | :-- | :-- | :-- |
+| morluto/rea | rea-agents-7.1.0 | 2026-12-09 | yes — breaking 7.x line (agent budgets, paged Evidence, firmware + .NET/BAML deepening, new readers SWF/EVTX/PyTorch…) |
+| NationalSecurityAgency/ghidra | Ghidra_12.2_build | 2026-10-22 | no |
+| LaurieWired/GhidraMCP | 2.0 | 2026-10-10 | no — still Ghidra 12.1.4 only, zero commits since 2026-10-10 |
+| mrexodia/ida-pro-mcp | 1.4.0 | 2025-10-06 | no (master active, releases lag) |
+| HexRaysSA/ida-mcp | v20261207.0.1 | 2026-12-07 | yes — date-stamped release series; opencode plugin by mrexodia |
+| iBotPeaches/Apktool | v3.0.3 | 2026-07-20 | no |
+| icsharpcode/ILSpy | v11.3 (ilspycmd 11.3.0.10298) | 2026-12-12 | yes — security release, XML/PDB sidecars, .NET 10 runtime |
+| skylot/jadx | v1.5.7 | 2026-11-18 | yes — security (JDK "Java4Shell" CVE-2026-114938), Windows MSI |
+| frida/frida | 17.31.1 | 2026-12-08 | yes — 17 point releases (non-rooted Android attach, hooks live on attach, Windows sandboxed processes) |
+| mitmproxy/mitmproxy | v12.3.1 | 2026-10-25 | no |
+| rizinorg/rizin | v0.9.1 | 2026-06-29 | no |
+
+Watch item: GhidraMCP has no Ghidra 12.2-compatible build (§A.1) — if a
+future Ghidra upgrade lands, re-check its releases before any adoption.
