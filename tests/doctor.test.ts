@@ -18,6 +18,7 @@ describe("doctor", { timeout: 15000 }, () => {
       "AssetRipper",
       "rea",
       "ghidra",
+      "ghidra-rest",
       "cutter",
       "hopper",
       "ida",
