@@ -26,6 +26,10 @@
 | **Adopt** | zhuyansen/awesome-ai-reverse-engineering | — (list, regen 2026-12-13) | Closest live replacement for the dead `wtsxDev` list; 116 graded repos incl. REA, GhidraMCP, IDA MCP, jadx-ai-mcp. |
 | **Adopt** | morluto/awesome-reverse-engineering | — (list, CC0) | NEW 2026-12-14: ~180 link-checked entries in 19 categories; strong Game-RE and MCP-for-RE sections (see §A.7). |
 | **Candidate** | Recomp tracker (recompsoftware.com) | — (site, data pin 2026-12-15) | NEW 2026-12-15: community tracker for decomp/recomp/preservation projects with open raw JSON; mining source (see §A.8). Its gem — bethington/ghidra-mcp v7.2.0, Ghidra **12.2**-compatible — unblocks the postponed §A.1 Ghidra-MCP gap. |
+| **Candidate** | Rewind (ratman-bit) | v0.1.274 (2026-12-03) | NEW 2026-12-15: Apache-2.0 IL2CPP decompiler emitting rebuilt .NET assemblies **with real method bodies** — wrap as our IL2CPP body stage (§A.8). |
+| **Candidate** | Droid ASC (MG1937) | dev-0.1.2-post4 (PyPI `droidasc`) | NEW 2026-12-15: Apache-2.0 zero-index Android decompiler — fast xref + point-decompile lane beside jadx on huge APKs (§A.8). |
+| **Candidate** | ddc (ejfkdev) | v0.1.35 (2026-11-05) | NEW 2026-12-15: MIT Rust DEX→Java — adopt its javac QA gates + scan-xref patterns; optional query backend (§A.8). |
+| **Candidate** | ceasta (ngwg) | v0.12.0 (2026-09-25) | NEW 2026-12-15: GPL-3.0 disasm/decomp/debug + MCP — binary subprocess only; patterns clean-room (§A.8). |
 | Covered | rea (morluto) | rea-agents-7.1.0 (2026-12-09) | Vendored at **7.1.0** (synced 2026-12-15; breaking 7.x line: agent budgets, paged Evidence, .NET/BAML deepening). Sync tracked by `npm run sync:rea:check`. |
 | Covered | Ghidra | 12.2 (unchanged) | Bridged via `rea/bridge/ghidra` + native Sleigh engine in `ripper audit`; note GhidraMCP pins 12.1.4. |
 | Covered | jadx | v1.5.7 (2026-11-18, security: JDK "Java4Shell" CVE-2026-114938) | `rea/bridge/android/ReaJadxBridge.java`. |
@@ -233,6 +237,105 @@ Mined 2026-12-15 against our stack (data pin commit `c638819`, evidence in
 shown at 2022.0.7, rea at 6.4.0, ghidra-mcp at 6.0.0 vs live 7.2.0) — use
 it for **discovery only**, never as a version source; re-verify every pin
 against the upstream repo, as everywhere else in this catalog.
+
+### Adoption analysis (2026-12-15) — what to take from the five gems
+
+All five repos cloned (shallow, HEAD pinned) under `D:\GIT_EXT\` as
+read-only upstream copies; evidence: `.scratch/recomp-2026-12-15/`
+(`clones.md` holds the per-repo HEAD commits). Licenses verified against
+the cloned LICENSE/NOTICE files; analysis agents read the actual sources.
+
+**1. bethington/ghidra-mcp — Apache-2.0 (+ NOTICE, acknowledged LaurieWired
+lineage). Candidate #1: run for real.** Builds against our exact Ghidra 12.2
+(`pom.xml` pin; Java 25). The headless mode is a long-lived **REST daemon**
+(`GhidraMCPHeadlessServer.java`) — our pipeline can call it directly over
+HTTP from Node (import → auto-analyze → poll `/analysis_status` → read
+tools), no Python bridge needed for CI runs; it coexists with rea's Ghidra
+bridge on a different port (default TCP 8089, per-PID UDS elsewhere;
+Windows = TCP only). Patterns worth porting into our own MCP surfaces:
+annotation-driven single-source tool catalog (one `@McpTool` → REST route +
+`/mcp/schema` + dynamically built typed handlers), lazy tool groups with
+`check_tools` fix-string hints, 5-tool facade dispatch mode, synthetic
+`dry_run` implemented as Ghidra transaction rollback, count-scaled timeout
+table with client-raisable cap + grace window, cancellation distinguishing
+request-not-sent from outcome-unknown (never blind-retry POSTs), 5 s
+request-scoped progress heartbeat, mandatory
+readOnlyHint/destructiveHint classification enforced by a CI test, strict
+program selectors (wrong-binary guard), golden `endpoints.json` schema
+snapshot test.
+
+**2. Rewind — Apache-2.0 (+ NOTICE). Candidate #2: wrap as our IL2CPP
+method-body stage.** `rewind decompile` emits rebuilt .NET assemblies with
+**real IL bodies** + faithful C# (self-reported 95.8–98.8 % complete bodies
+on its test games; x64 Windows + ARM64 Android; metadata 24–39; Unity 6.5+/
+v104 rejected) — replacing the Cpp2IL-stub → ilspycmd path where we only
+get signatures. Cheap triage: `rewind info` exit code 3 = non-standard/
+protected build; consume `recovery-report.tsv` + `dump.cs` into audit
+reports. Most durable ideas: gap markers instead of guesses
+(`__Rewind.Opaque/Effect/Note` + a per-method reason row) — the discipline
+to adopt for all our binary analyses; structural registration-table
+discovery (no version-keyed offset tables); role-based runtime-function
+identification (evidence/margin rules, `ThrowRoles.cs`); staged function
+fingerprinting with displacement blanking (`FunctionFingerprint.cs`);
+output determinism independent of thread count (`RecoveryThreads.cs`).
+Risks: young (0.1.x), single maintainer, no in-repo test suite (empirical
+validation only); signature libraries ship for a handful of Unity versions.
+
+**3. Droid ASC (`droidasc`) — Apache-2.0. Candidate #3: fast lane beside
+jadx.** Keep apktool + jadx for resources and whole-tree export; add
+`droidasc findrefs string|type|method|field|extends|impl` as the xref lane
+(README benchmark: 1.6 s vs jadx 8 min on a 352 MB APK, ~141 MB RAM) and
+`getclass` for ~300 ms point decompiles. Patterns: minimal-DEX
+reconstruction so a decompiler only ever sees a small DEX; typed source
+tokens (start/end char, kind, class, name, descriptor, declaration) as a
+bridge output schema; stdin-JSON request → result-file worker IPC (no pipe
+deadlock); smallest-first scheduling with stop-on-first-hit and
+completion-order streaming; prefix-inflate partial ZIP reads; DEX041
+multi-logical-DEX container handling. A parallel Rust rewrite
+(`rust_ASC`) claims 10× more for batch use. Caveats: DAD-quality sources
+(below jadx on Kotlin/R8 — keep jadx for readable exports), text-only CLI
+(wrap + parse), findrefs has no exact-overload filter.
+
+**4. ddc — MIT. Candidate #4: QA harness + patterns; optional query
+backend.** Adopt its release-gating method for our jadx exports: two-tier
+javac gates — a parse-only gate (`-XDshould-stop.ifNoError=PARSE`) over
+every emitted file plus a type-checking battery against a real classpath —
+with declared environment error floors so only attributable regressions
+gate releases (metric set E1/S1/S2/D1/P1 in its `docs/quality.md`; the
+parse gate alone missed a real multi-handler exception bug). Patterns:
+scan-based no-decompile xref (SIMD substring over raw MUTF-8 + raw-code
+prefilters), fail-open post-emission "cure" simplify pass (parse →
+simplify → reprint, skipped on failure markers or parse errors),
+byte-stable output + provenance headers (D1 determinism gate), deadline
+guard for pathological methods, and the SHA-256-pinned npm installer
+pattern (`packaging/npm/ddc/bin/ddc.js` + `install.js`) for our native
+tool wrappers. Its MIT server modes (`ddc mcp stdio`, REST/OpenAPI) make
+it a drop-in query backend; its type recovery still trails jadx — use for
+queries and speed, not for final readable sources.
+
+**5. ceasta — GPL-3.0 (all first-party `src/`). No code copy.** Two clean
+paths: (a) arm's-length — run the released `ceasta-cli mcp --allow-debug`
+binary as a subprocess: headless Win32 Debug API debugging (incl. WoW64
+x86) of PE targets exposed as MCP tools, which fills our Linux-only debug
+gap on the Windows pipeline box without license contagion; (b) clean-room
+TS ports: capability-gated tool registry ({debug, writes, owner} flags,
+filtered `tools/list`, hint annotations), transport-free server with a
+host-injected DebugLink and static-address API rebased at the edge
+(to_runtime/to_static), `wait_stop`/`finish_run` run-tool ergonomics
+("stopped: breakpoint / at <symbol> / next: <insn>"),
+`debug_decompile_here` (live pseudocode with symbolized registers),
+`debug_call` (string args materialized in scratch below SP), stripped-
+interpreter breakpoint conditions (Node `vm` + CPU budget), stdio `dup2`
+hygiene so debuggee output cannot corrupt the protocol, position-
+independent function diff fingerprinting (idea-level). Young (v0.12,
+single maintainer, no unit-test suite) — treat as reference, not
+dependency.
+
+**Cross-cutting takeaways** (apply beyond these tools): never-guess gap
+marking with machine-readable reason rows; declared error floors for QA
+gates; capability-classified MCP tools with CI enforcement; count-scaled
+timeouts; deterministic parallelism (unordered work, ordered consumption);
+hash-pinned native installers.
 
 ---
 
