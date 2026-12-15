@@ -15,7 +15,7 @@
 
 ## Verdict at a glance
 
-| Verdict | Tool | Latest release (refresh 2026-12-14) | Rationale |
+| Verdict | Tool | Latest release (refresh 2026-12-14/15) | Rationale |
 | :-- | :-- | :-- | :-- |
 | **Postponed** (was Adopt) | GhidraMCP (LaurieWired) | 2.0 (2026-10-10, unchanged) | Still requires Ghidra **12.1.4**; our bridge runs Ghidra 12.2. No upstream commit since 2026-10-10, zero 12.2-compat issues filed. Revisit when a 12.2-compatible release ships (see §A.1). |
 | **Adopt** | Hex-Rays IDA MCP (official) | v20261207.0.1 (2026-12-07) | Official IDA MCP server now ships date-stamped releases; latest adds an opencode plugin by mrexodia — the two IDA MCP servers are converging. |
@@ -26,10 +26,10 @@
 | **Adopt** | zhuyansen/awesome-ai-reverse-engineering | — (list, regen 2026-12-13) | Closest live replacement for the dead `wtsxDev` list; 116 graded repos incl. REA, GhidraMCP, IDA MCP, jadx-ai-mcp. |
 | **Adopt** | morluto/awesome-reverse-engineering | — (list, CC0) | NEW 2026-12-14: ~180 link-checked entries in 19 categories; strong Game-RE and MCP-for-RE sections (see §A.7). |
 | **Candidate** (eval passed) | ghidra-mcp (bethington) | v7.2.0 (live-evaluated 2026-12-15) | Former Recomp-tracker gem: Ghidra **12.2**-compatible headless REST daemon — validated end-to-end on our stack (§A.8, find 1); unblocks the postponed §A.1 Ghidra-MCP gap. |
-| **Candidate** | Recomp tracker (recompsoftware.com) | — (site, data pin 2026-12-15) | NEW 2026-12-15: community tracker for decomp/recomp/preservation projects with open raw JSON; mining source (see §A.8); source of the five gem finds below. |
+| **Candidate** | Recomp tracker (recompsoftware.com) | — (site, data pin 2026-12-15) | NEW 2026-12-15: community tracker for decomp/recomp/preservation projects with open raw JSON; mining source (see §A.8); its top gem — bethington/ghidra-mcp v7.2.0, Ghidra **12.2**-compatible — unblocks the postponed §A.1 Ghidra-MCP gap; source of the five gem finds below. |
 | **Candidate** | Rewind (ratman-bit) | v0.1.274 (2026-12-03) | NEW 2026-12-15: Apache-2.0 IL2CPP decompiler emitting rebuilt .NET assemblies **with real method bodies** — wrap as our IL2CPP body stage (§A.8). |
-| **Candidate** | Droid ASC (MG1937) | dev-0.1.2-post4 (PyPI `droidasc`) | NEW 2026-12-15: Apache-2.0 zero-index Android decompiler — fast xref + point-decompile lane beside jadx on huge APKs (§A.8). |
-| **Candidate** | ddc (ejfkdev) | v0.1.35 (2026-11-05) | NEW 2026-12-15: MIT Rust DEX→Java — adopt its javac QA gates + scan-xref patterns; optional query backend (§A.8). |
+| **Candidate** | Droid ASC (MG1937) | 0.1.2.post6 (PyPI `droidasc`; analyzed tag dev-0.1.2-post4) | NEW 2026-12-15: Apache-2.0 zero-index Android decompiler — fast xref + point-decompile lane beside jadx on huge APKs (§A.8). |
+| **Candidate** | ddc (ejfkdev) | v0.1.35 (2026-11-02) | NEW 2026-12-15: MIT Rust DEX→Java — adopt its javac QA gates + scan-xref patterns; optional query backend (§A.8). |
 | **Candidate** | ceasta (ngwg) | v0.12.0 (2026-09-25) | NEW 2026-12-15: GPL-3.0 disasm/decomp/debug + MCP — binary subprocess only; patterns clean-room (§A.8). |
 | Covered | rea (morluto) | rea-agents-7.1.0 (2026-12-09) | Vendored at **7.1.0** (synced 2026-12-15; breaking 7.x line: agent budgets, paged Evidence, .NET/BAML deepening). Sync tracked by `npm run sync:rea:check`. |
 | Covered | Ghidra | 12.2 (unchanged) | Bridged via `rea/bridge/ghidra` + native Sleigh engine in `ripper audit`; note GhidraMCP pins 12.1.4. |
@@ -216,11 +216,12 @@ Mined 2026-12-15 against our stack (data pin commit `c638819`, evidence in
 - **Agent-facing Android decompilers** — [Droid
   ASC](https://github.com/MG1937/ASC) (2.7k★, "fast, lightweight Android
   decompiler designed for Agents", global cross-reference search over
-  hundred-MB APKs), [ddc](https://github.com/ejfkdev/ddc) (Rust DEX→Java,
-  javac-verified output, millisecond queries over decompiled apps) and
-  DexDec (Rust, shares analysis state with coding agents) — candidates to
-  complement the jadx bridge for large APKs; DECX wraps JADX itself for
-  AI-assisted analysis.
+  100 MB APKs), [ddc](https://github.com/ejfkdev/ddc) (Rust DEX→Java,
+  javac-verified output, millisecond queries over decompiled apps) —
+  candidates to complement the jadx bridge for large APKs; DECX wraps JADX
+  itself for AI-assisted analysis. DexDec (Rust, shares analysis state with
+  coding agents) rounds out the picture but stays a context find here (not
+  analyzed in depth).
 - **[ceasta](https://github.com/ngwg/ceasta) v0.12.0** — disassembler +
   decompiler + debugger (x64dbg-style) in one, PE/ELF/Mach-O, Lua plugins,
   with a **built-in MCP server** so an agent can debug, not just read.
@@ -235,11 +236,12 @@ Mined 2026-12-15 against our stack (data pin commit `c638819`, evidence in
   decomp toolchain).
 
 **Caveat**: the tracker's own release pins lag upstream for tools (Cpp2IL
-shown at 2022.0.7, rea at 6.4.0, ghidra-mcp at 6.0.0 vs live 7.2.0) — use
+shown at 2022.0.7, rea at 6.4.0, bethington's ghidra-mcp at 6.0.0 vs live
+7.2.0) — use
 it for **discovery only**, never as a version source; re-verify every pin
 against the upstream repo, as everywhere else in this catalog.
 
-### Adoption analysis (2026-12-15) — what to take from the five gems
+#### Adoption analysis (2026-12-15) — what to take from the five gems
 
 All five repos cloned (shallow, HEAD pinned) under `D:\GIT_EXT\` as
 read-only upstream copies; evidence: `.scratch/recomp-2026-12-15/`
@@ -279,7 +281,7 @@ snapshot test.
 
 **2. Rewind — Apache-2.0 (+ NOTICE). Candidate #2: wrap as our IL2CPP
 method-body stage.** `rewind decompile` emits rebuilt .NET assemblies with
-**real IL bodies** + faithful C# (self-reported 95.8–98.8 % complete bodies
+**real IL bodies** + faithful C# (self-reported 95.8–98.8% complete bodies
 on its test games; x64 Windows + ARM64 Android; metadata 24–39; Unity 6.5+/
 v104 rejected) — replacing the Cpp2IL-stub → ilspycmd path where we only
 get signatures. Cheap triage: `rewind info` exit code 3 = non-standard/
@@ -305,7 +307,7 @@ bridge output schema; stdin-JSON request → result-file worker IPC (no pipe
 deadlock); smallest-first scheduling with stop-on-first-hit and
 completion-order streaming; prefix-inflate partial ZIP reads; DEX041
 multi-logical-DEX container handling. A parallel Rust rewrite
-(`rust_ASC`) claims 10× more for batch use. Caveats: DAD-quality sources
+(`rust_ASC`) claims to be 10× faster for full-APK/batch use. Caveats: DAD-quality sources
 (below jadx on Kotlin/R8 — keep jadx for readable exports), text-only CLI
 (wrap + parse), findrefs has no exact-overload filter.
 
@@ -432,4 +434,5 @@ only 6.10.1 / 7.0.0 / 7.1.0 are listed now.
 | rizinorg/rizin | v0.9.1 | 2026-06-29 | no |
 
 Watch item: GhidraMCP has no Ghidra 12.2-compatible build (§A.1) — if a
-future Ghidra upgrade lands, re-check its releases before any adoption.
+future Ghidra upgrade lands, re-check its releases before any adoption
+(a 12.2-compatible alternative is now live-evaluated; see §A.8, find 1).
