@@ -288,15 +288,16 @@ get signatures. Cheap triage: `rewind info` exit code 3 = non-standard/
 protected build; consume `recovery-report.tsv` + `dump.cs` into audit
 reports. **Full eval closed 2026-12-15 on a real game** — Among Us (Epic,
 Unity 2022.3.44f1, metadata v31.1, x64; installed via the Epic launcher
-during the eval): `rewind info` enumerates 78 assemblies / 17,154 types /
-124,069 methods (112,746 native bodies) in seconds; `rewind decompile`
-recovers **17,735 of 17,957 native method bodies completely (98.8 %),
-222 marked with typed gaps, 0 stubs, in 50 s** on 8 threads — the top band
-of the upstream claim; `recovery-report.tsv` holds the gap rows; the
-rebuilt Assembly-CSharp.dll is a valid 4 MB PE and the recovered C# was
-inspected visually (real control flow, coroutines preserved as compiler
-state machines). Evidence: `.scratch/recomp-2026-12-15/
-rewind-droidasc-eval.md`. Most durable ideas: gap markers instead of guesses
+during the eval): `rewind info` enumerates the whole binary — 78
+assemblies / 17,154 types / 124,069 methods / **112,746 native bodies** —
+in seconds; `rewind decompile --assembly Assembly-CSharp` (the game-logic
+assembly, 17,957 native bodies in scope) then recovers **17,735 of those
+17,957 completely (98.8 %), 222 marked with typed gaps, 0 stubs, in 50 s**
+on 8 threads — the top band of the upstream claim; `recovery-report.tsv`
+holds the gap rows; the rebuilt Assembly-CSharp.dll is a valid 4 MB PE and
+the recovered C# was inspected visually (real control flow, coroutines
+preserved as compiler state machines). Evidence: `.scratch/recomp-2026-
+12-15/rewind-droidasc-eval.md`. Most durable ideas: gap markers instead of guesses
 (`__Rewind.Opaque/Effect/Note` + a per-method reason row) — the discipline
 to adopt for all our binary analyses; structural registration-table
 discovery (no version-keyed offset tables); role-based runtime-function
