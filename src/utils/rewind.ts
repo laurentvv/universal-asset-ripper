@@ -83,16 +83,35 @@ export async function decompileWithRewind(
   try {
     result = await runTool(executable, args, { env, timeoutMs: options.timeoutMs });
   } catch (error) {
-    const err = error as NodeJS.ErrnoException & { code?: number | string; stdout?: string; stderr?: string };
-    if (err.code === "ENOENT") {
-      throw new RewindError("The rewind executable could not be launched; check REWIND_COMMAND / REWIND_HOME.", "not-installed");
+    const err = error as NodeJS.ErrnoException & { code?: number | string; signal?: string; killed?: boolean; stdout?: string; stderr?: string };
+    if (typeof err.code === "string" && err.code !== "0") {
+      // string errno (ENOENT, EACCES, ...) means the executable never ran
+      throw new RewindError(
+        `The rewind executable could not be launched (${err.code}); check REWIND_COMMAND / REWIND_HOME.`,
+        "not-installed"
+      );
     }
-    throw classifyRewindFailure(Number(err.code), err.stderr ?? "", err.stdout ?? "");
+    if (err.killed || (typeof err.code === "string" && err.code.startsWith("SIG")) || (typeof err.code !== "number" && err.signal)) {
+      throw new RewindError(
+        `Rewind was killed by a signal (${err.signal ?? "SIGTERM"}) — with a timeoutMs/timeoutSeconds selected, this is a timeout; raise it.${detailOf(err)}`,
+        "timeout"
+      );
+    }
+    const exit = Number(err.code);
+    if (!Number.isFinite(exit)) {
+      throw new RewindError(`Rewind failed without an exit code.${detailOf(err)}`, "error");
+    }
+    throw classifyRewindFailure(exit, err.stderr ?? "", err.stdout ?? "");
   }
   return { outputDir: options.outputDir, stdout: result.stdout, stderr: result.stderr };
 }
 
-export type RewindFailureKind = "metadata-missing" | "not-il2cpp" | "non-standard" | "usage" | "error" | "not-installed";
+function detailOf(err: { stdout?: string; stderr?: string }): string {
+  const detail = (err.stderr?.trim() || err.stdout?.trim() || "").split(/\r?\n/).find((l) => l.length > 0);
+  return detail ? ` Server said: ${detail}` : "";
+}
+
+export type RewindFailureKind = "metadata-missing" | "not-il2cpp" | "non-standard" | "usage" | "timeout" | "error" | "not-installed";
 
 export class RewindError extends Error {
   readonly kind: RewindFailureKind;
@@ -155,25 +174,31 @@ export async function parseRecoveryReport(tsvPath: string): Promise<RewindRecove
     if (!line.trim()) continue;
     const cols = line.split("\t");
     if (cols.length < 2) continue;
-    rows.push({ category: cols[0].trim(), member: cols[1].trim(), reason: cols[cols.length - 1].trim() });
+    rows.push({ category: cols[0].trim(), member: cols[1].trim(), reason: cols.slice(2).join(" ").trim() });
   }
   return rows;
 }
 
-/** List recovered C# source files under `<outputDir>/src` (breadth-first, capped). */
+/** List recovered C# source files under `<outputDir>/src` (recursive, capped) —
+ * namespaces may nest the output the same way ilspycmd project mode does. */
 export async function listRewindSources(outputDir: string, maxFiles = 8): Promise<string[]> {
   const srcDir = path.join(outputDir, "src");
   const out: string[] = [];
-  let entries;
-  try {
-    entries = await fs.readdir(srcDir, { withFileTypes: true });
-  } catch {
-    return out;
+  async function walk(dir: string): Promise<void> {
+    if (out.length >= maxFiles) return;
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (out.length >= maxFiles) return;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full);
+      else if (entry.isFile() && entry.name.endsWith(".cs")) out.push(full);
+    }
   }
-  for (const entry of entries) {
-    if (out.length >= maxFiles) break;
-    const full = path.join(srcDir, entry.name);
-    if (entry.isFile() && entry.name.endsWith(".cs")) out.push(full);
-  }
+  await walk(srcDir);
   return out;
 }

@@ -4,6 +4,7 @@ import { BinutilsBackend } from "../src/decompiler/backends/binutils-backend.js"
 
 describe("Decompiler Registry & Engines", { timeout: 15000 }, () => {
   it("discovers all 8 backends with metadata and capabilities", async () => {
+    delete process.env.GHIDRA_MCP_URL; // keep the sweep offline-deterministic
     const backends = await DecompilerRegistry.getAvailableBackends();
     expect(backends.length).toBe(8);
     const ids = backends.map((b) => b.id);

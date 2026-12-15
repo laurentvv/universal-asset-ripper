@@ -1,6 +1,6 @@
 # Decompiler & Reverse Engineering Backends Guide
 
-`universal-asset-ripper` integrates support for the industry's five leading reverse engineering and binary analysis engines: **NSA Ghidra**, **Cutter / Rizin**, **Hopper Disassembler**, **IDA Pro / Hex-Rays**, and **GNU Binutils / LLVM**.
+`universal-asset-ripper` integrates support for the industry's leading reverse engineering and binary analysis engines: **NSA Ghidra**, **Cutter / Rizin**, **Hopper Disassembler**, **IDA Pro / Hex-Rays**, and **GNU Binutils / LLVM**, plus managed/native specialist lanes (**ILSpy**, **Ghidra MCP REST**, **Rewind**).
 
 This guide covers setup, capabilities, environment variables, CLI commands, and MCP orchestration.
 
@@ -128,10 +128,10 @@ ripper audit "C:\Program Files\Notepad++" -o ./audit_output --no-decompile
 Decompiles binary machine code into high-level C/pseudocode using Ghidra or Cutter:
 ```bash
 # Decompile plugin export with Cutter/Ghidra
-ripper decompile "plugins/mimeTools/mimeTools.dll" -f sym.mimeTools.dll_getName -b cutter
+ripper decompile "plugins/mimeTools/mimeTools.dll" -f sym.mimeTools.dll_getName --backend cutter
 
 # Decompile executable entrypoint
-ripper decompile "notepad++.exe" -f entry0 -b cutter -o ./decompiled_entry.c
+ripper decompile "notepad++.exe" -f entry0 --backend cutter -o ./decompiled_entry.c
 ```
 
 ### Environment Doctor Check

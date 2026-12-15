@@ -113,7 +113,7 @@ export class RewindBackend {
       functionTarget: typeName,
       code,
       durationMs: Date.now() - startTime,
-      warnings
+      warnings: warnings.length > 0 ? warnings : undefined
     };
   }
 }

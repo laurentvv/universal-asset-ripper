@@ -7,7 +7,6 @@ import { RewindBackend } from "../src/decompiler/backends/rewind-backend.js";
 import { parseRecoveryReport, findRewind } from "../src/utils/rewind.js";
 import { DecompilerRegistry } from "../src/decompiler/decompiler-registry.js";
 
-const rewindScript = fileURLToPath(new URL("./helpers/fake-rewind.mjs", import.meta.url));
 const rewindFile = fileURLToPath(new URL("./helpers/fake-rewind.mjs", import.meta.url));
 
 vi.mock("node:child_process", async (importOriginal) => {
@@ -17,7 +16,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   type ExecFileOpts = Parameters<typeof actual.execFile>[2];
   const redirect = (file: string, args: string[], opts: ExecFileOpts, cb: ExecFileCb) => {
     if (/rewind(\.exe)?$/i.test(file) || /fake-rewind\.mjs$/i.test(file)) {
-      return actual.execFile(process.execPath, [rewindScript, ...args], opts, cb);
+      return actual.execFile(process.execPath, [rewindFile, ...args], opts, cb);
     }
     return actual.execFile(file, args, opts, cb);
   };
@@ -79,7 +78,7 @@ describe("rewind util", () => {
     const rows = await parseRecoveryReport(tsv);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toEqual({ category: "gaps", member: "A::B", reason: "stack struct copy" });
-    expect(rows[1].reason).toBe("ragged-reason");
+    expect(rows[1].reason).toBe("boom ragged-reason");
     expect(await parseRecoveryReport(path.join(tmp, "absent.tsv"))).toEqual([]);
   });
 });

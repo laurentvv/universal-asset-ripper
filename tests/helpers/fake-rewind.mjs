@@ -47,6 +47,8 @@ fs.mkdirSync(path.join(outDir, "src"), { recursive: true });
 fs.writeFileSync(path.join(outDir, "assemblies", "Assembly-CSharp.dll"), "MZ-fake");
 fs.writeFileSync(path.join(outDir, "src", "PlayerController.cs"), "public class PlayerController { }");
 fs.writeFileSync(path.join(outDir, "src", "GameManager.cs"), "public class GameManager { }");
+fs.mkdirSync(path.join(outDir, "src", "Nested"), { recursive: true });
+fs.writeFileSync(path.join(outDir, "src", "Nested", "NestedType.cs"), "public class NestedType { }");
 fs.writeFileSync(path.join(outDir, "dump.cs"), "// dump");
 const rows = input.includes("partial")
   ? ["gaps\tPlayerController::Move\tstack struct copy not recovered", "gaps\tPlayerController::Jump\tgeneric call with unknown instantiation", "failed\tGameManager::Tick\tunsupported instruction sequence", "generic\tGameManager::Cache\tshared body"]
