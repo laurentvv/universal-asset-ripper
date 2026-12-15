@@ -406,7 +406,7 @@ program
   .description("Disassemble binary machine code (Ghidra, Cutter, Hopper, IDA, Binutils)")
   .option("-f, --function <name>", "Function name or address")
   .option("-n, --count <number>", "Number of instructions", (v) => parseInt(v, 10), 50)
-  .option("--backend <backend>", "Decompiler backend (ghidra, ghidra-rest, cutter, hopper, ida, binutils, ilspy, auto)", "auto")
+  .option("--backend <backend>", "Decompiler backend (ghidra, ghidra-rest, rewind, cutter, hopper, ida, binutils, ilspy, auto)", "auto")
   .option("--att", "Use AT&T syntax (default is Intel)")
   .option("--json", "Print output as JSON")
   .action(async (binary: string, opts: { function?: string; count: number; backend: string; att?: boolean; json?: boolean }) => {
@@ -453,7 +453,7 @@ program
   .command("decompile <binary>")
   .description("Decompile binary code to C/pseudocode (Ghidra, Cutter, IDA)")
   .option("-f, --function <name>", "Function name or address to decompile")
-  .option("--backend <backend>", "Decompiler backend (ghidra, ghidra-rest, cutter, ida, ilspy, auto)", "auto")
+  .option("--backend <backend>", "Decompiler backend (ghidra, ghidra-rest, rewind, cutter, ida, ilspy, auto)", "auto")
   .option("-o, --output <file>", "Save decompiled C code to file")
   .option("--json", "Print output as JSON")
   .action(async (binary: string, opts: { function?: string; backend: string; output?: string; json?: boolean }) => {
