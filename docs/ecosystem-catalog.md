@@ -25,7 +25,8 @@
 | **Adopt** | Speedrunlab self-learning loop | no releases (skill) | Parity-checklist methodology upgrade for our `clean-room-port` skill. |
 | **Adopt** | zhuyansen/awesome-ai-reverse-engineering | — (list, regen 2026-12-13) | Closest live replacement for the dead `wtsxDev` list; 116 graded repos incl. REA, GhidraMCP, IDA MCP, jadx-ai-mcp. |
 | **Adopt** | morluto/awesome-reverse-engineering | — (list, CC0) | NEW 2026-12-14: ~180 link-checked entries in 19 categories; strong Game-RE and MCP-for-RE sections (see §A.7). |
-| **Candidate** | Recomp tracker (recompsoftware.com) | — (site, data pin 2026-12-15) | NEW 2026-12-15: community tracker for decomp/recomp/preservation projects with open raw JSON; mining source (see §A.8). Its gem — bethington/ghidra-mcp v7.2.0, Ghidra **12.2**-compatible — unblocks the postponed §A.1 Ghidra-MCP gap. |
+| **Candidate** (eval passed) | ghidra-mcp (bethington) | v7.2.0 (live-evaluated 2026-12-15) | Former Recomp-tracker gem: Ghidra **12.2**-compatible headless REST daemon — validated end-to-end on our stack (§A.8, find 1); unblocks the postponed §A.1 Ghidra-MCP gap. |
+| **Candidate** | Recomp tracker (recompsoftware.com) | — (site, data pin 2026-12-15) | NEW 2026-12-15: community tracker for decomp/recomp/preservation projects with open raw JSON; mining source (see §A.8); source of the five gem finds below. |
 | **Candidate** | Rewind (ratman-bit) | v0.1.274 (2026-12-03) | NEW 2026-12-15: Apache-2.0 IL2CPP decompiler emitting rebuilt .NET assemblies **with real method bodies** — wrap as our IL2CPP body stage (§A.8). |
 | **Candidate** | Droid ASC (MG1937) | dev-0.1.2-post4 (PyPI `droidasc`) | NEW 2026-12-15: Apache-2.0 zero-index Android decompiler — fast xref + point-decompile lane beside jadx on huge APKs (§A.8). |
 | **Candidate** | ddc (ejfkdev) | v0.1.35 (2026-11-05) | NEW 2026-12-15: MIT Rust DEX→Java — adopt its javac QA gates + scan-xref patterns; optional query backend (§A.8). |
@@ -252,7 +253,19 @@ lineage). Candidate #1: run for real.** Builds against our exact Ghidra 12.2
 HTTP from Node (import → auto-analyze → poll `/analysis_status` → read
 tools), no Python bridge needed for CI runs; it coexists with rea's Ghidra
 bridge on a different port (default TCP 8089, per-PID UDS elsewhere;
-Windows = TCP only). Patterns worth porting into our own MCP surfaces:
+Windows = TCP only). **Live eval 2026-12-15: validated end-to-end** —
+portable JDK 25 + Ghidra 12.2 + the release extension jar launched headless
+with the docker-entrypoint classpath recipe; 209 REST endpoints served;
+bearer auth enforced (401/401/200; health endpoints exempt by design);
+208-tool self-describing `/mcp/schema`; `whoami.exe` imported and
+auto-analyzed (341 functions) with paged strings/functions and an exact
+decompilation, all over plain HTTP from a shell (evidence:
+`.scratch/recomp-2026-12-15/ghidra-mcp-eval.md`; portable installs under
+`D:\tools\`). Launch frictions captured there: classpath needs
+Windows-style paths, `--project` does not auto-create, and the server
+starts happily **unauthenticated** if the token env var is not exported —
+set `GHIDRA_MCP_AUTH_TOKEN` in the launching environment. Patterns worth
+porting into our own MCP surfaces:
 annotation-driven single-source tool catalog (one `@McpTool` → REST route +
 `/mcp/schema` + dynamically built typed handlers), lazy tool groups with
 `check_tools` fix-string hints, 5-tool facade dispatch mode, synthetic
