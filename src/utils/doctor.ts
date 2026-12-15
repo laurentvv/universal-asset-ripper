@@ -1,6 +1,7 @@
 import { DecompilerRegistry } from "../decompiler/decompiler-registry.js";
 import { findAssetRipper } from "./assetripper.js";
 import { findIlspycmd } from "./ilspy.js";
+import { findDroidasc, droidascVersion as droidascVersionOf } from "./droidasc.js";
 import { runTool } from "./exec.js";
 
 export interface DoctorCheck {
@@ -104,6 +105,17 @@ export async function runDoctor(env: NodeJS.ProcessEnv = process.env): Promise<D
     required: false,
     version: apktool ?? undefined,
     hint: "Optional, needed for Android APK decode (manifest, resources, assets): https://apktool.org (scoop install apktool on Windows, brew install apktool on macOS)"
+  });
+
+  const droidascPath = await findDroidasc(env);
+  const droidascVersion = droidascPath ? await droidascVersionOf(droidascPath) : null;
+  checks.push({
+    name: "droidasc",
+    found: droidascVersion !== null || droidascPath !== null,
+    required: false,
+    version: droidascVersion ?? (droidascPath ? "found" : undefined),
+    path: droidascPath ?? undefined,
+    hint: "Optional, fast Android xref/point-decompile lane for 'ripper android-xref': uv tool install droidasc"
   });
 
   return { ok: checks.filter((c) => c.required).every((c) => c.found), checks };

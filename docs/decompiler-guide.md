@@ -25,6 +25,10 @@ ILSpy is **never auto-selected**: it serves managed .NET assemblies only (explic
 
 `rewind` is **never auto-selected** too: it decompiles Unity IL2CPP builds only (GameAssembly.dll / libil2cpp.so + global-metadata.dat) and rebuilds .NET assemblies **with recovered method bodies** — beyond the metadata-only Cpp2IL step (ratman-bit/Rewind-IL2CPP-Decompiler, Apache-2.0; CLI evaluated live — §A.8). Discovery: `REWIND_COMMAND` (file or folder), `REWIND_HOME` (portable layout `<REWIND_HOME>/current/rewind.exe`), or `PATH`. Set `REWIND_METADATA` when global-metadata.dat is not beside the binary (passed as `--metadata`). Typed failures: exit 1 with metadata hint (`REWIND_METADATA`), exit 1 "no IL2CPP binary" (Mono builds → `--backend ilspy`), exit 3 non-standard/protected build. Per-method gaps are listed in `recovery-report.tsv` next to the output and surfaced as warnings.
 
+### Android fast lane: `droidasc` commands
+
+For Android APKs, three commands use [Droid ASC](https://github.com/MG1937/ASC) (`droidasc`, Apache-2.0; live-evaluated §A.8) as a **sub-second point lane beside the jadx bridge** (jadx stays the whole-tree export path): `ripper android-xref <apk> <string|type|extends|impl|method|field> <query> [--json] [--threads N] [--timeout-seconds <s>]` (cross-references, pipe-delimited parsing, empty result = empty list; `--threads` defaults to 8, timeouts default to 120 s / 120 s / 60 s), `ripper android-class <apk> <class>` (single class → Java), `ripper android-manifest <apk>` (decoded XML). Discovery: `DROIDASC_COMMAND` or `PATH`; probe visible in `ripper doctor`.
+
 ---
 
 ## 2. Installation & Configuration
