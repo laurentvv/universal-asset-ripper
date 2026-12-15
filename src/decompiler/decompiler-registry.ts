@@ -5,6 +5,7 @@ import { GhidraRestBackend } from "./backends/ghidra-rest-backend.js";
 import { HopperBackend } from "./backends/hopper-backend.js";
 import { IdaBackend } from "./backends/ida-backend.js";
 import { ILSpyBackend } from "./backends/ilspy-backend.js";
+import { RewindBackend } from "./backends/rewind-backend.js";
 import type {
   DecompileOptions,
   DecompileResult,
@@ -24,7 +25,8 @@ export class DecompilerRegistry {
       HopperBackend.getInfo(),
       IdaBackend.getInfo(),
       BinutilsBackend.getInfo(),
-      ILSpyBackend.getInfo()
+      ILSpyBackend.getInfo(),
+      RewindBackend.getInfo()
     ]);
   }
 
@@ -80,6 +82,9 @@ export class DecompilerRegistry {
     if (backend === "ghidra-rest") {
       throw new Error("The ghidra-rest backend provides decompilation only; use Binutils/Cutter/Ghidra for disassembly.");
     }
+    if (backend === "rewind") {
+      throw new Error("The rewind backend provides managed IL2CPP decompilation only; use Binutils/Cutter/Ghidra for disassembly.");
+    }
     if (backend === "binutils") {
       return BinutilsBackend.disassemble(binaryPath, options);
     }
@@ -97,6 +102,9 @@ export class DecompilerRegistry {
     }
     if (backend === "ghidra-rest") {
       return GhidraRestBackend.decompile(binaryPath, options);
+    }
+    if (backend === "rewind") {
+      return RewindBackend.decompile(binaryPath, options);
     }
     if (backend === "cutter") {
       return CutterBackend.decompile(binaryPath, options);

@@ -24,6 +24,7 @@ describe("doctor", { timeout: 15000 }, () => {
       "ida",
       "binutils",
       "ilspy",
+      "rewind",
       "ilspycmd",
       "apktool"
     ]);

@@ -3,12 +3,14 @@ import { DecompilerRegistry } from "../src/decompiler/decompiler-registry.js";
 import { BinutilsBackend } from "../src/decompiler/backends/binutils-backend.js";
 
 describe("Decompiler Registry & Engines", { timeout: 15000 }, () => {
-  it("discovers all 7 backends with metadata and capabilities", async () => {
+  it("discovers all 8 backends with metadata and capabilities", async () => {
+    delete process.env.GHIDRA_MCP_URL; // keep the sweep offline-deterministic
     const backends = await DecompilerRegistry.getAvailableBackends();
-    expect(backends.length).toBe(7);
+    expect(backends.length).toBe(8);
     const ids = backends.map((b) => b.id);
     expect(ids).toContain("ghidra");
     expect(ids).toContain("ghidra-rest");
+    expect(ids).toContain("rewind");
     expect(ids).toContain("cutter");
     expect(ids).toContain("hopper");
     expect(ids).toContain("ida");
