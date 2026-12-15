@@ -6,6 +6,8 @@
 > directory per tool). **Refreshed 2026-12-14** against the same sources
 > (evidence: `.scratch/ecosystem-refresh-2026-12-14.md`, git-ignored) — new
 > pins in the table at the bottom; verdict changes flagged inline.
+> **Extended 2026-12-15** with the Recomp tracker mining (§A.8, evidence
+> `.scratch/recomp-2026-12-15/`).
 > Companion docs: [decompiler-guide.md](decompiler-guide.md),
 > [rea-guide.md](rea-guide.md), [workflow-clean-room-reimplementation.md](workflow-clean-room-reimplementation.md).
 
@@ -23,6 +25,7 @@
 | **Adopt** | Speedrunlab self-learning loop | no releases (skill) | Parity-checklist methodology upgrade for our `clean-room-port` skill. |
 | **Adopt** | zhuyansen/awesome-ai-reverse-engineering | — (list, regen 2026-12-13) | Closest live replacement for the dead `wtsxDev` list; 116 graded repos incl. REA, GhidraMCP, IDA MCP, jadx-ai-mcp. |
 | **Adopt** | morluto/awesome-reverse-engineering | — (list, CC0) | NEW 2026-12-14: ~180 link-checked entries in 19 categories; strong Game-RE and MCP-for-RE sections (see §A.7). |
+| **Candidate** | Recomp tracker (recompsoftware.com) | — (site, data pin 2026-12-15) | NEW 2026-12-15: community tracker for decomp/recomp/preservation projects with open raw JSON; mining source (see §A.8). Its gem — bethington/ghidra-mcp v7.2.0, Ghidra **12.2**-compatible — unblocks the postponed §A.1 Ghidra-MCP gap. |
 | Covered | rea (morluto) | rea-agents-7.1.0 (2026-12-09) | Vendored at **7.1.0** (synced 2026-12-15; breaking 7.x line: agent budgets, paged Evidence, .NET/BAML deepening). Sync tracked by `npm run sync:rea:check`. |
 | Covered | Ghidra | 12.2 (unchanged) | Bridged via `rea/bridge/ghidra` + native Sleigh engine in `ripper audit`; note GhidraMCP pins 12.1.4. |
 | Covered | jadx | v1.5.7 (2026-11-18, security: JDK "Java4Shell" CVE-2026-114938) | `rea/bridge/android/ReaJadxBridge.java`. |
@@ -51,6 +54,8 @@
 > bridges Ghidra 12.2 — no compatible release exists yet and not even a
 > 12.2-compat issue has been filed upstream. The integration notes below are
 > kept for the day a compatible build ships.
+> Update 2026-12-15: a Ghidra 12.2-compatible agent surface now exists —
+> see §A.8, find 1 (bethington/ghidra-mcp, different project).
 
 MCP server + Ghidra plugin: decompile, rename methods/data, list
 methods/classes/imports/exports — the interactive counterpart to our batch
@@ -172,6 +177,62 @@ relevant finds:
   versioned JSON output contract for agents — a pattern reference for our
   MCP orchestrator), hexvero (Electron triage CLI + MCP server), WhatsABI
   (TypeScript ABI inference from bytecode).
+
+### A.8 Recomp tracker — recompsoftware.com (added 2026-12-15)
+
+Community tracker for decompilation, recompilation, clean-room and
+preservation projects: **2,704 entries** (games 1,686 / RE tooling 564 /
+preservation 220 / OS & system 157 / clean-room app rewrites 77), daily
+updates, per-project progress %, RSS (`/releases.xml`). Not affiliated with
+any publisher. Site: [recompsoftware.com](https://recompsoftware.com/); no
+API, but the whole dataset is open on
+[andrewnakas/recompsoftware](https://github.com/andrewnakas/recompsoftware)
+— `data/projects/<category>.json`, one JSON array per category, fields
+documented in `data/SCHEMA.md` (method, status, progress %, licence, repo,
+release dates, `provenance`: human-led / ai-assisted / ai-generated).
+
+Mined 2026-12-15 against our stack (data pin commit `c638819`, evidence in
+`.scratch/recomp-2026-12-15/`, git-ignored):
+
+- **[bethington/ghidra-mcp](https://github.com/bethington/ghidra-mcp) v7.2.0
+  (6.5k★, active)** — the gem. Unrelated to the postponed LaurieWired
+  GhidraMCP (§A.1): a Ghidra GUI plugin **and headless server** exposing
+  **227 MCP tools** (batch operations, lazy tool loading, Docker/CI mode),
+  with **Ghidra 12.2 as its stated prerequisite** — exactly our installed
+  version. This unblocks the Ghidra-MCP agent surface §A.1 was waiting for,
+  in headless mode fitting our pipeline. Script endpoints
+  (`/run_script_inline`, arbitrary Java) are off by default since v5.4.1.
+- **[Rewind](https://github.com/ratman-bit/Rewind-IL2CPP-Decompiler)
+  v0.1.274 (Apache-2.0, active 2026-12)** — Unity IL2CPP decompiler that
+  **lifts native x64/ARM64 method bodies back** and writes .NET assemblies
+  + C# source, beyond the metadata-only Cpp2IL step our IL2CPP flow uses
+  (Cpp2IL → ilspycmd). Adoption would close our known IL2CPP "no method
+  bodies" gap; sibling project `il2csharp` pursues the same idea (wip).
+- **Agent-facing Android decompilers** — [Droid
+  ASC](https://github.com/MG1937/ASC) (2.7k★, "fast, lightweight Android
+  decompiler designed for Agents", global cross-reference search over
+  hundred-MB APKs), [ddc](https://github.com/ejfkdev/ddc) (Rust DEX→Java,
+  javac-verified output, millisecond queries over decompiled apps) and
+  DexDec (Rust, shares analysis state with coding agents) — candidates to
+  complement the jadx bridge for large APKs; DECX wraps JADX itself for
+  AI-assisted analysis.
+- **[ceasta](https://github.com/ngwg/ceasta) v0.12.0** — disassembler +
+  decompiler + debugger (x64dbg-style) in one, PE/ELF/Mach-O, Lua plugins,
+  with a **built-in MCP server** so an agent can debug, not just read.
+- Context finds, no action: `UndertaleModTool` (GameMaker: unpack/decompile
+  — a format family we do not parse yet), `xbox-reversing` (Xbox 360
+  STFS/GDFX/XEX parsers + 010 templates), `QuickBMS` mirror (universal
+  scripted archive extractor, reference for archive-format coverage),
+  `UELib` (UE1–3 package parser, UnrealScript decompiler), `jd-mcp-duo`
+  (JD-Core/CFR/Procyon/Vineflower/JADX behind one MCP server), and the
+  recomp-runtime landscape (ReXGlue SDK powers 67 Xbox 360 ports;
+  N64: Recompiled powers 47; splat/m2c/objdiff/decomp.me form the matching
+  decomp toolchain).
+
+**Caveat**: the tracker's own release pins lag upstream for tools (Cpp2IL
+shown at 2022.0.7, rea at 6.4.0, ghidra-mcp at 6.0.0 vs live 7.2.0) — use
+it for **discovery only**, never as a version source; re-verify every pin
+against the upstream repo, as everywhere else in this catalog.
 
 ---
 
