@@ -3,6 +3,7 @@ import type { DecompileOptions, DecompileResult, DecompilerBackendInfo } from ".
 import {
   GhidraMcpHttpError,
   checkGhidraMcp,
+  displayBaseUrl,
   ghidraMcpFetch,
   resolveGhidraMcpConfig,
   type GhidraMcpConfig,
@@ -66,11 +67,11 @@ export class GhidraRestBackend {
       id: "ghidra-rest",
       name: `Ghidra MCP (headless REST${info.serverKind ? `, ${info.serverKind}` : ""})`,
       found: info.found,
-      executablePath: info.found ? config.baseUrl : undefined,
+      executablePath: info.found ? displayBaseUrl(config.baseUrl) : undefined,
       version: info.version,
       capabilities,
       hint: info.found
-        ? `Headless REST daemon at ${config.baseUrl}${info.toolCount !== undefined ? `, ${info.toolCount} tools` : ""}.`
+        ? `Headless REST daemon at ${displayBaseUrl(config.baseUrl)}${info.toolCount !== undefined ? `, ${info.toolCount} tools` : ""}.`
         : "Server unreachable: verify GHIDRA_MCP_URL and that the headless server process is running."
     };
   }
@@ -84,12 +85,14 @@ export class GhidraRestBackend {
       );
     }
     const doFetch = options.fetchImpl ?? fetch;
+    const timeoutOverride =
+      options.timeoutMs ?? (options.timeoutSeconds !== undefined ? options.timeoutSeconds * 1000 : undefined);
     const warnings: string[] = [];
 
     const imported = (await ghidraMcpFetch(config, "/import_file", {
       method: "POST",
       body: JSON.stringify({ file_path: path.resolve(binaryPath) })
-    }, doFetch)) as ImportFileResponse;
+    }, doFetch, timeoutOverride)) as ImportFileResponse;
     if (!imported?.success || !imported.path) {
       throw new Error(`GhidraMCP import failed for '${binaryPath}': ${imported?.error ?? "unknown error"}.`);
     }
@@ -100,7 +103,7 @@ export class GhidraRestBackend {
 
     let target = options.functionOrAddress;
     if (!target) {
-      const entries = (await ghidraMcpFetch(config, `/get_entry_points?program=${encodeURIComponent(imported.path)}`, { method: "GET" }, doFetch)) as EntryPointResponse;
+      const entries = (await ghidraMcpFetch(config, `/get_entry_points?program=${encodeURIComponent(imported.path)}`, { method: "GET" }, doFetch, timeoutOverride)) as EntryPointResponse;
       const entry = entries?.entry_points?.find((e) => e.kind === "external_entry" && e.symbol_type !== "Label") ?? entries?.entry_points?.[0];
       if (!entry?.address) {
         throw new Error(`GhidraMCP found no entry point in '${imported.path}'; pass functionOrAddress explicitly.`);
@@ -113,7 +116,8 @@ export class GhidraRestBackend {
       config,
       `/force_decompile?function=${encodeURIComponent(target)}&program=${encodeURIComponent(imported.path)}`,
       { method: "GET" },
-      doFetch
+      doFetch,
+      timeoutOverride
     )) as ForceDecompileResponse;
     if (decompiled?.status !== "success" || typeof decompiled.decompiled !== "string") {
       throw new Error(`GhidraMCP decompilation did not complete for '${target}' in '${imported.path}': ${decompiled?.error ?? "unknown reason"}.`);
@@ -125,7 +129,7 @@ export class GhidraRestBackend {
       functionTarget: target,
       code: decompiled.decompiled,
       durationMs: Date.now() - startTime,
-      warnings
+      warnings: warnings.length > 0 ? warnings : undefined
     };
   }
 

@@ -10,7 +10,8 @@
  *   GHIDRA_MCP_TIMEOUT_MS optional per-request timeout (default 120000)
  *
  * The token value is never logged, never echoed and never embedded in error
- * messages — only the environment-variable name is mentioned.
+ * messages — only the environment-variable name is mentioned. Displayed URLs
+ * have any userinfo (credentials) stripped.
  */
 
 export interface GhidraMcpConfig {
@@ -22,6 +23,21 @@ export interface GhidraMcpConfig {
 export type GhidraMcpFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 const DEFAULT_TIMEOUT_MS = 120000;
+const PROBE_TIMEOUT_MS = 5000;
+
+/** Credentials-free form of a base URL, safe to display or persist. */
+export function displayBaseUrl(baseUrl: string): string {
+  try {
+    const url = new URL(baseUrl);
+    if (url.username || url.password) {
+      url.username = "";
+      url.password = "";
+    }
+    return url.toString().replace(/\/+$/, "");
+  } catch {
+    return baseUrl;
+  }
+}
 
 export function resolveGhidraMcpConfig(env: NodeJS.ProcessEnv = process.env): GhidraMcpConfig | null {
   const raw = env.GHIDRA_MCP_URL?.trim();
@@ -30,8 +46,8 @@ export function resolveGhidraMcpConfig(env: NodeJS.ProcessEnv = process.env): Gh
   const token = env.GHIDRA_MCP_TOKEN?.trim() || undefined;
   let timeoutMs = DEFAULT_TIMEOUT_MS;
   const parsedTimeout = Number(env.GHIDRA_MCP_TIMEOUT_MS);
-  if (Number.isFinite(parsedTimeout) && parsedTimeout >= 1000) {
-    timeoutMs = Math.floor(parsedTimeout);
+  if (Number.isInteger(parsedTimeout) && parsedTimeout >= 1000) {
+    timeoutMs = parsedTimeout;
   }
   return { baseUrl, token, timeoutMs };
 }
@@ -61,11 +77,28 @@ function remediationFor(status: number): string {
   return "Check the request parameters against GET /mcp/schema.";
 }
 
+async function readErrorDetail(response: Response): Promise<string> {
+  try {
+    const text = await response.text();
+    if (!text.trim()) return "";
+    try {
+      const body = JSON.parse(text) as { error?: string; message?: string };
+      const detail = body?.error ?? body?.message;
+      return detail ? ` Server said: ${String(detail).slice(0, 300)}` : "";
+    } catch {
+      return ` Server said: ${text.trim().slice(0, 300)}`;
+    }
+  } catch {
+    return "";
+  }
+}
+
 export async function ghidraMcpFetch(
   config: GhidraMcpConfig,
   pathWithQuery: string,
   init: RequestInit = {},
-  fetchImpl: GhidraMcpFetch = fetch
+  fetchImpl: GhidraMcpFetch = fetch,
+  timeoutMsOverride?: number
 ): Promise<unknown> {
   const headers = new Headers(init.headers);
   if (config.token) headers.set("Authorization", `Bearer ${config.token}`);
@@ -77,20 +110,38 @@ export async function ghidraMcpFetch(
     response = await fetchImpl(`${config.baseUrl}${pathWithQuery}`, {
       ...init,
       headers,
-      signal: AbortSignal.timeout(config.timeoutMs)
+      signal: AbortSignal.timeout(timeoutMsOverride ?? config.timeoutMs)
     });
   } catch (cause) {
+    if (cause instanceof Error && cause.name === "TimeoutError") {
+      throw new GhidraMcpHttpError(
+        "The GhidraMCP server did not answer within the selected timeout.",
+        "Raise GHIDRA_MCP_TIMEOUT_MS or pass timeoutMs; large analyses can take minutes."
+      );
+    }
     throw new GhidraMcpHttpError(
       "Connection to the GhidraMCP headless server failed.",
       "Verify GHIDRA_MCP_URL and that the headless server is started (its launch script or docker compose)."
     );
   }
   if (!response.ok) {
-    throw new GhidraMcpHttpError(`GhidraMCP request failed with HTTP ${response.status}.`, remediationFor(response.status), response.status);
+    const detail = await readErrorDetail(response);
+    throw new GhidraMcpHttpError(
+      `GhidraMCP request failed with HTTP ${response.status}.${detail}`,
+      remediationFor(response.status),
+      response.status
+    );
   }
   const contentType = response.headers.get("content-type") ?? "";
   if (contentType.includes("application/json")) {
-    return (await response.json()) as unknown;
+    try {
+      return (await response.json()) as unknown;
+    } catch {
+      throw new GhidraMcpHttpError(
+        `GhidraMCP returned malformed JSON for ${pathWithQuery}.`,
+        "Check the server version against the client expectations."
+      );
+    }
   }
   return (await response.text()) as unknown;
 }
@@ -102,13 +153,17 @@ export interface GhidraMcpServerInfo {
   toolCount?: number;
 }
 
-/** Health probe: /check_connection + /mcp/schema tool count. Never throws. */
+/**
+ * Health probe: /check_connection + /mcp/schema tool count. Never throws.
+ * Uses a short dedicated timeout: this probe runs on every registry sweep
+ * (doctor, decompiler status), so a black-holed server must not stall it.
+ */
 export async function checkGhidraMcp(
   config: GhidraMcpConfig,
   fetchImpl: GhidraMcpFetch = fetch
 ): Promise<GhidraMcpServerInfo> {
   try {
-    const health = (await ghidraMcpFetch(config, "/check_connection", { method: "GET" }, fetchImpl)) as {
+    const health = (await ghidraMcpFetch(config, "/check_connection", { method: "GET" }, fetchImpl, PROBE_TIMEOUT_MS)) as {
       status?: string;
       server_kind?: string;
       version?: string;
@@ -116,7 +171,7 @@ export async function checkGhidraMcp(
     if (health?.status !== "ok") return { found: false };
     let toolCount: number | undefined;
     try {
-      const schema = (await ghidraMcpFetch(config, "/mcp/schema", { method: "GET" }, fetchImpl)) as {
+      const schema = (await ghidraMcpFetch(config, "/mcp/schema", { method: "GET" }, fetchImpl, PROBE_TIMEOUT_MS)) as {
         count?: number;
         tools?: unknown[];
       };
