@@ -83,6 +83,8 @@ describe("droidasc commands (via fake tool, real runTool path)", () => {
     const refs = await droidascFindRefs(fakeScript, "app.apk", "string", "index-v1.jar", { threads: 4 });
     expect(refs).toHaveLength(3);
     expect(refs[0].dex).toBe("classes2.dex");
+    // pins both the query and the --threads placement (must precede positionals)
+    expect(refs[0].matched).toBe("index-v1.jar;threads=4");
     const empty = await droidascFindRefs(fakeScript, "app.apk", "type", "nothing");
     expect(empty).toEqual([]);
   });

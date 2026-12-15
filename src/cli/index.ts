@@ -44,12 +44,14 @@ function failCommand(spinner: ReturnType<typeof ora>, json: boolean | undefined,
  * Report a fatal error for commands without a spinner
  */
 function failSimple(json: boolean | undefined, message: string): void {
-  if (json) {
-    console.error(message);
-  } else {
-    console.error(message);
-  }
+  console.error(message);
   process.exit(1);
+}
+
+/** Parse a positive-integer option; returns null (and is user-facing-validated) when invalid. */
+function parsePositiveInt(value: string): number | null {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : null;
 }
 
 program
@@ -679,6 +681,12 @@ program
       failSimple(opts.json, `Invalid kind '${kind}'. Valid: ${validKinds.join(", ")}`);
       return;
     }
+    const threads = parsePositiveInt(opts.threads);
+    const timeoutSeconds = parsePositiveInt(opts.timeoutSeconds);
+    if (threads === null || timeoutSeconds === null) {
+      failSimple(opts.json, "--threads and --timeout-seconds must be positive integers.");
+      return;
+    }
     const executable = await findDroidasc();
     if (!executable) {
       failSimple(opts.json, "droidasc is not installed or configured. Install it with 'uv tool install droidasc' or set DROIDASC_COMMAND.");
@@ -686,8 +694,8 @@ program
     }
     try {
       const refs = await droidascFindRefs(executable, apk, kind as DroidascRefKind, query, {
-        threads: Number(opts.threads),
-        timeoutMs: Number(opts.timeoutSeconds) * 1000
+        threads,
+        timeoutMs: timeoutSeconds * 1000
       });
       if (opts.json) {
         printJson({ apk, kind, query, count: refs.length, refs });
@@ -709,13 +717,18 @@ program
   .description("Decompile a single class from an APK to Java via droidasc (point query; jadx for full export)")
   .option("--timeout-seconds <s>", "Per-command timeout in seconds", "120")
   .action(async (apk: string, className: string, opts: { timeoutSeconds: string }) => {
+    const timeoutSeconds = parsePositiveInt(opts.timeoutSeconds);
+    if (timeoutSeconds === null) {
+      failSimple(false, "--timeout-seconds must be a positive integer.");
+      return;
+    }
     const executable = await findDroidasc();
     if (!executable) {
       failSimple(false, "droidasc is not installed or configured. Install it with 'uv tool install droidasc' or set DROIDASC_COMMAND.");
       return;
     }
     try {
-      const source = await droidascGetClass(executable, apk, className, Number(opts.timeoutSeconds) * 1000);
+      const source = await droidascGetClass(executable, apk, className, timeoutSeconds * 1000);
       console.log(source);
     } catch (err: unknown) {
       failSimple(false, `android-class failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -727,13 +740,18 @@ program
   .description("Decode an APK's AndroidManifest.xml via droidasc")
   .option("--timeout-seconds <s>", "Per-command timeout in seconds", "60")
   .action(async (apk: string, opts: { timeoutSeconds: string }) => {
+    const timeoutSeconds = parsePositiveInt(opts.timeoutSeconds);
+    if (timeoutSeconds === null) {
+      failSimple(false, "--timeout-seconds must be a positive integer.");
+      return;
+    }
     const executable = await findDroidasc();
     if (!executable) {
       failSimple(false, "droidasc is not installed or configured. Install it with 'uv tool install droidasc' or set DROIDASC_COMMAND.");
       return;
     }
     try {
-      console.log(await droidascGetManifest(executable, apk, Number(opts.timeoutSeconds) * 1000));
+      console.log(await droidascGetManifest(executable, apk, timeoutSeconds * 1000));
     } catch (err: unknown) {
       failSimple(false, `android-manifest failed: ${err instanceof Error ? err.message : String(err)}`);
     }

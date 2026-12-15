@@ -79,6 +79,8 @@ export function parseDroidascRefs(output: string): DroidascRef[] {
     if (!line.trim()) continue;
     const parts = line.split("|").map((p) => p.trim());
     if (parts.length < 2) continue;
+    // reconstruct with the canonical " | " separator; a payload containing a
+    // bare "|" would be re-spaced (cosmetic only — the tool always emits " | ")
     const matchedPart = parts.length >= 3 ? parts.slice(2).join(" | ").replace(/^matched=/, "").trim() : "";
     const matched = matchedPart.replace(/^\(/, "").replace(/\)$/, "");
     refs.push({ dex: parts[0], target: parts[1], matched });

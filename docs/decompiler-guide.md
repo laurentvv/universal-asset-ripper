@@ -27,7 +27,7 @@ ILSpy is **never auto-selected**: it serves managed .NET assemblies only (explic
 
 ### Android fast lane: `droidasc` commands
 
-For Android APKs, three commands use [Droid ASC](https://github.com/MG1937/ASC) (`droidasc`, Apache-2.0; live-evaluated §A.8) as a **sub-second point lane beside the jadx bridge** (jadx stays the whole-tree export path): `ripper android-xref <apk> <string|type|extends|impl|method|field> <query> [--json] [--threads N]` (cross-references, pipe-delimited parsing, empty result = empty list), `ripper android-class <apk> <class>` (single class → Java), `ripper android-manifest <apk>` (decoded XML). Discovery: `DROIDASC_COMMAND` or `PATH`; probe visible in `ripper doctor`.
+For Android APKs, three commands use [Droid ASC](https://github.com/MG1937/ASC) (`droidasc`, Apache-2.0; live-evaluated §A.8) as a **sub-second point lane beside the jadx bridge** (jadx stays the whole-tree export path): `ripper android-xref <apk> <string|type|extends|impl|method|field> <query> [--json] [--threads N] [--timeout-seconds <s>]` (cross-references, pipe-delimited parsing, empty result = empty list; `--threads` defaults to 8, timeouts default to 120 s / 120 s / 60 s), `ripper android-class <apk> <class>` (single class → Java), `ripper android-manifest <apk>` (decoded XML). Discovery: `DROIDASC_COMMAND` or `PATH`; probe visible in `ripper doctor`.
 
 ---
 

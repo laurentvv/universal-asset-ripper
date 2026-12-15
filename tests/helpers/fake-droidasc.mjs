@@ -8,33 +8,39 @@
 //   droidasc getmanifest <apk>    -> XML line
 //   droidasc getclass <apk> <cls> -> Java-ish source
 //   droidasc listclass <apk>      -> class lines
-import * as path from "node:path";
 
 const args = process.argv.slice(2);
-const apk = args.find((a) => a.endsWith(".apk") || a.endsWith(".APK")) ?? "app.apk";
 if (args[0] === "--version") {
   console.log("0.1.2.post6");
   process.exit(0);
 }
-const query = args[3];
-if (args[0] === "findrefs") {
+const flags = {};
+const positional = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "--threads") {
+    flags.threads = args[++i];
+    continue;
+  }
+  positional.push(args[i]);
+}
+const command = positional[0];
+if (command === "findrefs") {
+  const query = positional[3];
   if (String(query).includes("nothing")) process.exit(0);
-  const base = path.basename(apk);
-  console.log(`classes2.dex | Lorg/app/Repo;->update | matched=(${query})`);
+  console.log(`classes2.dex | Lorg/app/Repo;->update | matched=(${query};threads=${flags.threads ?? "default"})`);
   console.log(`classes.dex | Lorg/app/Main;->start | matched=(/${query}; ${query})`);
   console.log("classes2.dex | Lorg/app/Nearby;->scan | matched=(" + query + ")");
-  void base;
   process.exit(0);
 }
-if (args[0] === "getmanifest") {
+if (command === "getmanifest") {
   console.log('<manifest package="org.app" android:versionCode="1"/>');
   process.exit(0);
 }
-if (args[0] === "getclass") {
-  console.log(`package org.app;\npublic final class ${String(args[2]).split(".").pop()} { }`);
+if (command === "getclass") {
+  console.log(`package org.app;\npublic final class ${String(positional[2]).split(".").pop()} { }`);
   process.exit(0);
 }
-if (args[0] === "listclass") {
+if (command === "listclass") {
   console.log("Lorg/app/Main;\nLorg/app/Repo;");
   process.exit(0);
 }
