@@ -286,7 +286,14 @@ on its test games; x64 Windows + ARM64 Android; metadata 24–39; Unity 6.5+/
 v104 rejected) — replacing the Cpp2IL-stub → ilspycmd path where we only
 get signatures. Cheap triage: `rewind info` exit code 3 = non-standard/
 protected build; consume `recovery-report.tsv` + `dump.cs` into audit
-reports. Most durable ideas: gap markers instead of guesses
+reports. **CLI surface live-evaluated 2026-12-15** (evidence:
+`.scratch/recomp-2026-12-15/rewind-droidasc-eval.md`): portable exe runs
+instantly, folder/exe/APK/IPA resolution works, and wrong-input triage is
+typed and helpful (missing metadata → "pass it with `--metadata`";
+Mono build → "already IL, an ordinary .NET decompiler handles it").
+**Full method-body recovery remains unverified** — this machine holds no
+(GameAssembly.dll + global-metadata.dat) pair; run the eval on the next
+real IL2CPP game the ripper touches. Most durable ideas: gap markers instead of guesses
 (`__Rewind.Opaque/Effect/Note` + a per-method reason row) — the discipline
 to adopt for all our binary analyses; structural registration-table
 discovery (no version-keyed offset tables); role-based runtime-function
@@ -299,8 +306,11 @@ validation only); signature libraries ship for a handful of Unity versions.
 **3. Droid ASC (`droidasc`) — Apache-2.0. Candidate #3: fast lane beside
 jadx.** Keep apktool + jadx for resources and whole-tree export; add
 `droidasc findrefs string|type|method|field|extends|impl` as the xref lane
-(README benchmark: 1.6 s vs jadx 8 min on a 352 MB APK, ~141 MB RAM) and
-`getclass` for ~300 ms point decompiles. Patterns: minimal-DEX
+and `getclass` for point decompiles. **Live-evaluated 2026-12-15** on a
+real 12.8 MB R8-obfuscated APK (F-Droid client, 24 530 classes): manifest
+0.74 s, class list 0.33 s, point decompile ~0.9 s, string xref 5 hits in
+0.50 s — all sub-second, no JVM warm-up, no disk cache (evidence:
+`.scratch/recomp-2026-12-15/rewind-droidasc-eval.md`). Patterns: minimal-DEX
 reconstruction so a decompiler only ever sees a small DEX; typed source
 tokens (start/end char, kind, class, name, descriptor, declaration) as a
 bridge output schema; stdin-JSON request → result-file worker IPC (no pipe
