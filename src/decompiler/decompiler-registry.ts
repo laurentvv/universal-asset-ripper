@@ -1,6 +1,7 @@
 import { BinutilsBackend } from "./backends/binutils-backend.js";
 import { CutterBackend } from "./backends/cutter-backend.js";
 import { GhidraBackend } from "./backends/ghidra-backend.js";
+import { GhidraRestBackend } from "./backends/ghidra-rest-backend.js";
 import { HopperBackend } from "./backends/hopper-backend.js";
 import { IdaBackend } from "./backends/ida-backend.js";
 import { ILSpyBackend } from "./backends/ilspy-backend.js";
@@ -18,6 +19,7 @@ export class DecompilerRegistry {
   public static async getAvailableBackends(): Promise<DecompilerBackendInfo[]> {
     return Promise.all([
       GhidraBackend.getInfo(),
+      GhidraRestBackend.getInfo(),
       CutterBackend.getInfo(),
       HopperBackend.getInfo(),
       IdaBackend.getInfo(),
@@ -43,14 +45,15 @@ export class DecompilerRegistry {
       }
     }
 
-    // Auto resolution
+    // Auto resolution — ghidra-rest is never auto-selected: it only runs
+    // against an explicitly started GhidraMCP headless server (GHIDRA_MCP_URL).
     if (needDecompilation) {
       if (map.get("ghidra")?.found) return "ghidra";
       if (map.get("cutter")?.found) return "cutter";
       if (map.get("ida")?.found) return "ida";
       if (map.get("hopper")?.found) return "hopper";
       throw new Error(
-        "No C/C++ decompiler found. Please install Ghidra ('winget install NSA.Ghidra') or Cutter ('winget install Rizin.Cutter'). Binutils provides disassembly only. Managed .NET assemblies decompile with --backend ilspy."
+        "No C/C++ decompiler found. Please install Ghidra ('winget install NSA.Ghidra') or Cutter ('winget install Rizin.Cutter'). Binutils provides disassembly only. Managed .NET assemblies decompile with --backend ilspy; an already-running GhidraMCP headless server is reachable with --backend ghidra-rest."
       );
     }
 
@@ -74,6 +77,9 @@ export class DecompilerRegistry {
     if (backend === "ilspy") {
       throw new Error("ILSpy provides managed C# decompilation only; use Binutils/Cutter/Ghidra for disassembly.");
     }
+    if (backend === "ghidra-rest") {
+      throw new Error("The ghidra-rest backend provides decompilation only; use Binutils/Cutter/Ghidra for disassembly.");
+    }
     if (backend === "binutils") {
       return BinutilsBackend.disassemble(binaryPath, options);
     }
@@ -88,6 +94,9 @@ export class DecompilerRegistry {
     const backend = await this.resolveBackend(options.backend, true);
     if (backend === "ilspy") {
       return ILSpyBackend.decompile(binaryPath, options);
+    }
+    if (backend === "ghidra-rest") {
+      return GhidraRestBackend.decompile(binaryPath, options);
     }
     if (backend === "cutter") {
       return CutterBackend.decompile(binaryPath, options);
