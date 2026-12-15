@@ -27,7 +27,7 @@
 | **Adopt** | morluto/awesome-reverse-engineering | — (list, CC0) | NEW 2026-12-14: ~180 link-checked entries in 19 categories; strong Game-RE and MCP-for-RE sections (see §A.7). |
 | **Candidate** (eval passed) | ghidra-mcp (bethington) | v7.2.0 (live-evaluated 2026-12-15) | Former Recomp-tracker gem: Ghidra **12.2**-compatible headless REST daemon — validated end-to-end on our stack (§A.8, find 1); unblocks the postponed §A.1 Ghidra-MCP gap. |
 | **Candidate** | Recomp tracker (recompsoftware.com) | — (site, data pin 2026-12-15) | NEW 2026-12-15: community tracker for decomp/recomp/preservation projects with open raw JSON; mining source (see §A.8); its top gem — bethington/ghidra-mcp v7.2.0, Ghidra **12.2**-compatible — unblocks the postponed §A.1 Ghidra-MCP gap; source of the five gem finds below. |
-| **Candidate** | Rewind (ratman-bit) | v0.1.274 (2026-12-03) | NEW 2026-12-15: Apache-2.0 IL2CPP decompiler emitting rebuilt .NET assemblies **with real method bodies** — wrap as our IL2CPP body stage (§A.8). |
+| **Candidate** (eval passed) | Rewind (ratman-bit) | v0.1.274 (2026-12-03) | NEW 2026-12-15: Apache-2.0 IL2CPP decompiler emitting rebuilt .NET assemblies **with real method bodies** — full eval on a real game: 98.8 % of native bodies recovered, 0 stubs, 50 s (`--backend rewind` shipped; §A.8). |
 | **Candidate** | Droid ASC (MG1937) | 0.1.2.post6 (PyPI `droidasc`; analyzed tag dev-0.1.2-post4) | NEW 2026-12-15: Apache-2.0 zero-index Android decompiler — fast xref + point-decompile lane beside jadx on huge APKs (§A.8). |
 | **Candidate** | ddc (ejfkdev) | v0.1.35 (2026-11-02) | NEW 2026-12-15: MIT Rust DEX→Java — adopt its javac QA gates + scan-xref patterns; optional query backend (§A.8). |
 | **Candidate** | ceasta (ngwg) | v0.12.0 (2026-09-25) | NEW 2026-12-15: GPL-3.0 disasm/decomp/debug + MCP — binary subprocess only; patterns clean-room (§A.8). |
@@ -286,14 +286,17 @@ on its test games; x64 Windows + ARM64 Android; metadata 24–39; Unity 6.5+/
 v104 rejected) — replacing the Cpp2IL-stub → ilspycmd path where we only
 get signatures. Cheap triage: `rewind info` exit code 3 = non-standard/
 protected build; consume `recovery-report.tsv` + `dump.cs` into audit
-reports. **CLI surface live-evaluated 2026-12-15** (evidence:
-`.scratch/recomp-2026-12-15/rewind-droidasc-eval.md`): portable exe runs
-instantly, folder/exe/APK/IPA resolution works, and wrong-input triage is
-typed and helpful (missing metadata → "pass it with `--metadata`";
-Mono build → "already IL, an ordinary .NET decompiler handles it").
-**Full method-body recovery remains unverified** — this machine holds no
-(GameAssembly.dll + global-metadata.dat) pair; run the eval on the next
-real IL2CPP game the ripper touches. Most durable ideas: gap markers instead of guesses
+reports. **Full eval closed 2026-12-15 on a real game** — Among Us (Epic,
+Unity 2022.3.44f1, metadata v31.1, x64; installed via the Epic launcher
+during the eval): `rewind info` enumerates 78 assemblies / 17,154 types /
+124,069 methods (112,746 native bodies) in seconds; `rewind decompile`
+recovers **17,735 of 17,957 native method bodies completely (98.8 %),
+222 marked with typed gaps, 0 stubs, in 50 s** on 8 threads — the top band
+of the upstream claim; `recovery-report.tsv` holds the gap rows; the
+rebuilt Assembly-CSharp.dll is a valid 4 MB PE and the recovered C# was
+inspected visually (real control flow, coroutines preserved as compiler
+state machines). Evidence: `.scratch/recomp-2026-12-15/
+rewind-droidasc-eval.md`. Most durable ideas: gap markers instead of guesses
 (`__Rewind.Opaque/Effect/Note` + a per-method reason row) — the discipline
 to adopt for all our binary analyses; structural registration-table
 discovery (no version-keyed offset tables); role-based runtime-function
