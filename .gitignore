@@ -63,3 +63,7 @@ coverage/
 # Disposable agent artifacts (2026-10-04 lesson).
 scratch/
 # END:agents-kit-base
+
+# baml2xaml .NET build artifacts (bin/ also eslint-ignored)
+tools/baml2xaml/bin/
+tools/baml2xaml/obj/

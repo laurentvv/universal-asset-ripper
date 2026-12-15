@@ -3,6 +3,7 @@ import { CutterBackend } from "./backends/cutter-backend.js";
 import { GhidraBackend } from "./backends/ghidra-backend.js";
 import { HopperBackend } from "./backends/hopper-backend.js";
 import { IdaBackend } from "./backends/ida-backend.js";
+import { ILSpyBackend } from "./backends/ilspy-backend.js";
 import type {
   DecompileOptions,
   DecompileResult,
@@ -20,7 +21,8 @@ export class DecompilerRegistry {
       CutterBackend.getInfo(),
       HopperBackend.getInfo(),
       IdaBackend.getInfo(),
-      BinutilsBackend.getInfo()
+      BinutilsBackend.getInfo(),
+      ILSpyBackend.getInfo()
     ]);
   }
 
@@ -48,7 +50,7 @@ export class DecompilerRegistry {
       if (map.get("ida")?.found) return "ida";
       if (map.get("hopper")?.found) return "hopper";
       throw new Error(
-        "No C/C++ decompiler found. Please install Ghidra ('winget install NSA.Ghidra') or Cutter ('winget install Rizin.Cutter'). Binutils provides disassembly only."
+        "No C/C++ decompiler found. Please install Ghidra ('winget install NSA.Ghidra') or Cutter ('winget install Rizin.Cutter'). Binutils provides disassembly only. Managed .NET assemblies decompile with --backend ilspy."
       );
     }
 
@@ -69,6 +71,9 @@ export class DecompilerRegistry {
     options: DisassemblyOptions & { backend?: DecompilerBackendType } = {}
   ): Promise<DisassemblyResult> {
     const backend = await this.resolveBackend(options.backend, false);
+    if (backend === "ilspy") {
+      throw new Error("ILSpy provides managed C# decompilation only; use Binutils/Cutter/Ghidra for disassembly.");
+    }
     if (backend === "binutils") {
       return BinutilsBackend.disassemble(binaryPath, options);
     }
@@ -81,6 +86,9 @@ export class DecompilerRegistry {
     options: DecompileOptions & { backend?: DecompilerBackendType } = {}
   ): Promise<DecompileResult> {
     const backend = await this.resolveBackend(options.backend, true);
+    if (backend === "ilspy") {
+      return ILSpyBackend.decompile(binaryPath, options);
+    }
     if (backend === "cutter") {
       return CutterBackend.decompile(binaryPath, options);
     }

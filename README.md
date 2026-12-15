@@ -183,7 +183,7 @@ ripper rea-inspect Game-Win64-Shipping.exe --json   # { scan, bundle }
 ```
 
 ### 5. Multi-Engine Disassembly & Decompilation
-Drive **GNU Binutils**, **NSA Ghidra**, **Cutter/Rizin**, **Hopper**, and **IDA Pro**:
+Drive **GNU Binutils**, **NSA Ghidra**, **Cutter/Rizin**, **Hopper**, **IDA Pro**, and **ILSpy** (managed .NET, `--backend ilspy`):
 ```bash
 # List all 5 decompiler engines and readiness status
 ripper decompilers
@@ -209,7 +209,7 @@ ripper audit "C:/Program Files/Notepad++" -o ./audit-results
 # Skip decompilation if only performing visual/surface audit
 ripper audit "C:/Program Files/Notepad++" -o ./audit-results --no-decompile
 ```
-The automated auditor detects the engine, scans all primary and sibling executables/DLLs, **decompiles entrypoints and exported plugin functions to C** via the native headless NSA Ghidra/Sleigh engine (< 900ms per function, zero Java), extracts Win32 dialogs and visual resources, recovers CLI switches and exported plugin APIs, categorizes all configuration models (syntax, themes, autocomplete, function outlines), and writes actionable clean-room recovery recommendations.
+The automated auditor detects the engine, scans all primary and sibling executables/DLLs, **decompiles entrypoints and exported plugin functions to C** via the native headless NSA Ghidra/Sleigh engine (< 900ms per function, zero Java), extracts Win32 dialogs and visual resources, recovers CLI switches and exported plugin APIs, categorizes all configuration models (syntax, themes, autocomplete, function outlines), and writes actionable clean-room recovery recommendations. **.NET assemblies take the managed branch instead**: `framework === ".NET"` skips the CIL-as-x86 disassembly noise, decompiles to C# via `ilspycmd` (project mode), and recovers WPF XAML from embedded BAML with the bundled [`tools/baml2xaml`](tools/baml2xaml/) companion — all honestly reported in the `audit-report` `.NET Managed Assemblies` section.
 
 See the detailed [Decompiler Guide](docs/decompiler-guide.md) and [Complete Functional REA Workflow](docs/workflow-rea-complete.md).
 
@@ -223,6 +223,7 @@ All commands accept `--json` (pure JSON on stdout).
 * Godot encryption (AES-256-CFB, md5|size|iv|data) follows the engine source but is validated only against our own encryptor. `.ctex` conversion lifts plain PNG/WebP payloads only (no WebP-to-PNG re-encoding, no VRAM-compressed textures).
 * AssetRipper is driven through its headless web API (form field `Path`); the endpoints are tested with a fake server only, and `--categories/--filter` are not supported for Unity.
 * Android: decode requires apktool (only real executables are spawnable — scoop shims/`apktool.exe`, not the `.bat` wrapper; `APKTOOL_PATH` or PATH). `.xapk`/`.apks` split bundles are detected but their base `.apk` is the decode target; `--categories/--filter` are not supported for APK extraction (apktool decodes everything). The fixture-based tests exercise a fake apktool, not the real Java tool.
+* .NET audit: C# recovery requires `ilspycmd` (ILSPYCMD_PATH / PATH / `~/.dotnet/tools`, .NET 10 runtime); BAML→XAML requires the `tools/baml2xaml` project plus the .NET SDK on PATH (or a prebuilt binary via `BAMLTOOL_PATH`). ILSpy is never auto-selected for native binaries — explicit `--backend ilspy` or the auditor's `.NET` branch. The ilspy/baml test paths run against fake stubs; the `tools/baml2xaml` C# tool itself is compile-verified only (no WPF assembly in the fixtures).
 * Electron: unpacked `resources/app` folders are not listed; Chromium `.pak` extension guessing is heuristic.
 * Key verification with a plain (unencrypted) pak index can only probe an encrypted entry; otherwise candidates stay `unverifiable`.
 
