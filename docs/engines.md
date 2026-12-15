@@ -123,6 +123,15 @@ With the project's script encryption key (`--aes-key`, 64 hex), encrypted direct
 
 ## 4. Mobile & Android Containers (APK / AAB / XAPK)
 
+### Native ripper support (`engine: android`)
+* `ripper detect` recognizes `.apk` / `.xapk` / `.apks` (zip magic required) as Android containers.
+* `ripper inspect` / `ripper extract` decode through **apktool** (`apktool d -s` by default, `smali: true` keeps sources):
+  binary `AndroidManifest.xml` (plain XML + summary: package, versions, SDK levels, permissions), `resources.arsc` → `res/`, raw `assets/`.
+* `ripper audit <file.apk>` routes to the Android audit: decoded manifest summary + decoded asset inventory in `audit-report.json/md` (`android` section), decoded tree kept under `apktool-decoded/`.
+* apktool resolution: `APKTOOL_PATH` (file or folder), then PATH. Only real executables are spawnable (scoop shims / `apktool.exe`); the `.bat` wrapper needs a shell and is not invoked.
+* Split bundles (.xapk/.apks) are detected but their base `.apk` is the decode target.
+* Without apktool, detection still works; inspect/extract/audit degrade with an explicit install hint.
+
 ### Structure & Ripping Challenges
 * Android games package standard engine assets into ZIP containers:
   - Bytecode: `classes.dex` (Dalvik / ART)

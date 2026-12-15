@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { EngineDetectionResult, EngineType } from "../../types/index.js";
-import { listFilesRecursively, parsePeHeaderArch } from "../../utils/file-utils.js";
+import { isApkFile, listFilesRecursively, parsePeHeaderArch } from "../../utils/file-utils.js";
 import { GodotPckParser } from "../../parsers/godot/pck-parser.js";
 import { UnrealPakParser } from "../../parsers/unreal/pak-parser.js";
 import { UnityBundleParser } from "../../parsers/unity/bundle-parser.js";
@@ -63,6 +63,27 @@ export class EngineDetector {
             `Format Version: ${godotPck.header.formatVersion}`,
             `Files indexed: ${godotPck.files.length}${godotPck.directoryError ? ` (${godotPck.directoryError})` : ""}`,
             `Embedded in executable: ${godotPck.header.isEmbedded}`
+          ]
+        }
+      };
+    }
+
+    // 1b. Check Android package containers (.apk / .xapk / .apks): zip magic required
+    if ([".apk", ".xapk", ".apks"].includes(ext) && (await isApkFile(filePath))) {
+      const containerType =
+        ext === ".apk" ? "APK" : ext === ".xapk" ? "XAPK (split bundle)" : "APKS (split bundle)";
+      return {
+        engine: "android",
+        confidence: 0.95,
+        containerType,
+        targetPath: filePath,
+        details: {
+          framework: "Android",
+          markersFound: [`${containerType} zip container`],
+          detectedFiles,
+          notes: [
+            "Decoding the manifest/resources/assets requires apktool (APKTOOL_PATH or PATH)",
+            ...(ext !== ".apk" ? ["Split bundles must be unpacked to their base .apk for decode"] : [])
           ]
         }
       };

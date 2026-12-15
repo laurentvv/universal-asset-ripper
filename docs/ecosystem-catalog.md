@@ -23,7 +23,7 @@
 | **Adopt** | Speedrunlab self-learning loop | no releases (skill) | Parity-checklist methodology upgrade for our `clean-room-port` skill. |
 | **Adopt** | zhuyansen/awesome-ai-reverse-engineering | — (list, regen 2026-12-13) | Closest live replacement for the dead `wtsxDev` list; 116 graded repos incl. REA, GhidraMCP, IDA MCP, jadx-ai-mcp. |
 | **Adopt** | morluto/awesome-reverse-engineering | — (list, CC0) | NEW 2026-12-14: ~180 link-checked entries in 19 categories; strong Game-RE and MCP-for-RE sections (see §A.7). |
-| Covered | rea (morluto) | rea-agents-7.1.0 (2026-12-09) | Vendored at **6.8.0** = outdated; upstream moved to a breaking 7.x line (agent budgets, paged Evidence, .NET/BAML deepening). Sync tracked by `npm run sync:rea:check`. |
+| Covered | rea (morluto) | rea-agents-7.1.0 (2026-12-09) | Vendored at **7.1.0** (synced 2026-12-15; breaking 7.x line: agent budgets, paged Evidence, .NET/BAML deepening). Sync tracked by `npm run sync:rea:check`. |
 | Covered | Ghidra | 12.2 (unchanged) | Bridged via `rea/bridge/ghidra` + native Sleigh engine in `ripper audit`; note GhidraMCP pins 12.1.4. |
 | Covered | jadx | v1.5.7 (2026-11-18, security: JDK "Java4Shell" CVE-2026-114938) | `rea/bridge/android/ReaJadxBridge.java`. |
 | Covered | Frida | 17.31.1 (2026-12-08) | rea runtime observation + ecosystem table in README. |

@@ -146,6 +146,24 @@ export async function readTailBytes(
   }
 }
 
+/** True when the file is a zip container holding an Android package (.apk/.xapk/.apks + PK magic) */
+export async function isApkFile(targetPath: string): Promise<boolean> {
+  const ext = path.extname(targetPath).toLowerCase();
+  if (![".apk", ".xapk", ".apks"].includes(ext)) return false;
+  try {
+    const handle = await fs.open(targetPath, "r");
+    try {
+      const magic = Buffer.alloc(2);
+      await handle.read(magic, 0, 2, 0);
+      return magic.toString("ascii") === "PK";
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
 export async function listFilesRecursively(
   dir: string,
   maxDepth = 5,

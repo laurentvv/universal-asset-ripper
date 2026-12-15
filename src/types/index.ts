@@ -1,4 +1,4 @@
-export type EngineType = "unity" | "unreal" | "godot" | "pe-software" | "electron" | "unknown";
+export type EngineType = "unity" | "unreal" | "godot" | "pe-software" | "electron" | "android" | "unknown";
 
 export const ASSET_CATEGORIES = [
   "texture",
@@ -61,6 +61,8 @@ export interface AssetManifest {
   totalBytes: number;
   byCategory: Record<AssetCategory, CategorySummary>;
   assets: AssetItem[];
+  /** Adapter-specific summary (e.g. decoded AndroidManifest info for APKs) */
+  details?: Record<string, unknown>;
 }
 
 export interface ExtractOptions {
@@ -71,6 +73,8 @@ export interface ExtractOptions {
   dryRun?: boolean;
   overwrite?: boolean;
   convertFormats?: boolean;
+  /** APK only: keep smali sources during apktool decode (default false, `apktool d -s`) */
+  smali?: boolean;
 }
 
 export interface InspectOptions {

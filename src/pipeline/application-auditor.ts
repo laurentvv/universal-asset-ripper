@@ -5,6 +5,9 @@ import { DecompilerRegistry } from "../decompiler/decompiler-registry.js";
 import type { DisassembledInstruction } from "../decompiler/types.js";
 import { PeResourceParser } from "../parsers/pe/pe-resource-parser.js";
 import { authenticodeSummary, readAuthenticodeTable, type AuthenticodeSummary } from "../parsers/pe/authenticode.js";
+import { decodeApk, findApktool, parseApktoolManifest } from "../utils/apktool.js";
+import { assertSafeOutputPath, isApkFile } from "../utils/file-utils.js";
+import { ApkAdapter } from "../adapters/apk-adapter.js";
 
 export interface ExecutableAuditSummary {
   name: string;
@@ -43,6 +46,22 @@ export interface ConfigFileSummary {
   description: string;
 }
 
+export interface AndroidAuditSection {
+  containerType: string;
+  apktoolAvailable: boolean;
+  decodedRoot?: string;
+  manifest?: {
+    package: string;
+    versionName?: string;
+    versionCode?: string;
+    minSdk?: string;
+    targetSdk?: string;
+    permissions: string[];
+  };
+  assetsByCategory?: Record<string, { count: number; totalBytes: number }>;
+  notes: string[];
+}
+
 export interface ApplicationAuditReport {
   targetDirectory: string;
   appName: string;
@@ -56,6 +75,8 @@ export interface ApplicationAuditReport {
   siblingDlls: SiblingDllAuditSummary[];
   assetContainers: string[];
   configurationModels: ConfigFileSummary[];
+  /** Android packages only: decoded manifest summary + decoded asset inventory */
+  android?: AndroidAuditSection;
   decompilationEngineAvailable: boolean;
   decompilationBackend: string;
   summary: {
@@ -363,6 +384,139 @@ export class ApplicationAuditor {
     }
   }
 
+  /**
+   * Dispatch an audit by target kind: application directory (PE-centric pipeline) or
+   * Android APK file (apktool decode: manifest summary + decoded asset inventory).
+   */
+  public static async auditTarget(
+    targetPath: string,
+    options: AuditOptions = {}
+  ): Promise<ApplicationAuditReport> {
+    const resolved = path.resolve(targetPath);
+    const stat = await fs.stat(resolved);
+    if (stat.isDirectory()) return this.auditDirectory(resolved, options);
+    if (await isApkFile(resolved)) return this.auditApk(resolved, options);
+    return this.auditDirectory(resolved, options);
+  }
+
+  /**
+   * Audit a single Android APK: decode it with apktool (manifest, resources, assets)
+   * and summarize the packaging layer. Without apktool the audit degrades honestly:
+   * container facts only, no decode, with an install recommendation.
+   */
+  public static async auditApk(apkPath: string, options: AuditOptions = {}): Promise<ApplicationAuditReport> {
+    const resolvedApk = path.resolve(apkPath);
+    const stat = await fs.stat(resolvedApk);
+    if (!stat.isFile() || !(await isApkFile(resolvedApk))) {
+      throw new Error(`Target is not an APK file: ${resolvedApk}`);
+    }
+
+    const detection = await EngineDetector.detect(resolvedApk);
+    const notes: string[] = [...(detection.details.notes ?? [])];
+    const recommendations: string[] = [];
+    let decodedRoot: string | undefined;
+    let manifestSummary: AndroidAuditSection["manifest"];
+    let assetsByCategory: Record<string, { count: number; totalBytes: number }> | undefined;
+
+    if (path.extname(resolvedApk).toLowerCase() !== ".apk") {
+      notes.push("Split bundles (.xapk/.apks) carry the base package inside; decode targets .apk containers");
+    }
+
+    const apktoolFound = (await findApktool()) !== null;
+
+    if (apktoolFound) {
+      const outDir = path.resolve(options.outputDir ?? path.dirname(resolvedApk));
+      await fs.mkdir(outDir, { recursive: true });
+      const decodeDir = path.join(outDir, "apktool-decoded");
+      // Zip-slip guard: decode root stays strictly inside the output directory
+      assertSafeOutputPath(outDir, decodeDir);
+      try {
+        await decodeApk({ apkPath: resolvedApk, outputDir: decodeDir });
+        decodedRoot = decodeDir;
+
+        const xml = await fs.readFile(path.join(decodeDir, "AndroidManifest.xml"), "utf8");
+        const info = parseApktoolManifest(xml);
+        manifestSummary = {
+          package: info.package,
+          versionName: info.versionName,
+          versionCode: info.versionCode,
+          minSdk: info.minSdk,
+          targetSdk: info.targetSdk,
+          permissions: info.permissions
+        };
+
+        const adapter = new ApkAdapter();
+        const apkManifest = await adapter.buildDecodedManifest(resolvedApk, decodeDir);
+        assetsByCategory = Object.fromEntries(
+          Object.entries(apkManifest.byCategory)
+            .filter(([, v]) => v.count > 0)
+            .map(([k, v]) => [k, v])
+        );
+
+        recommendations.push(
+          `Decoded tree kept under '${path.basename(decodeDir)}': manifest XML, decoded resources (res/) and raw assets are directly browsable.`
+        );
+        if (info.permissions.length > 0) {
+          recommendations.push(
+            `${info.permissions.length} permissions declared (android.permission.*). Review them against the app's advertised behaviour.`
+          );
+        }
+        recommendations.push(
+          "Java/Kotlin sources: run the rea jadx bridge on the APK (rea/bridge/android); Unity IL2CPP games additionally expose assets/bin/Data/global-metadata.dat for Cpp2IL."
+        );
+      } catch (e) {
+        notes.push(`apktool decode failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    } else {
+      notes.push("apktool not found: manifest/resources/assets were not decoded");
+      recommendations.push(
+        "Install apktool (https://apktool.org or 'scoop install apktool') or set APKTOOL_PATH to decode the manifest, resources and assets."
+      );
+    }
+
+    const report: ApplicationAuditReport = {
+      targetDirectory: path.dirname(resolvedApk),
+      appName: path.basename(resolvedApk),
+      engine: detection.engine,
+      confidence: detection.confidence,
+      timestamp: new Date().toISOString(),
+      totalFiles: 1,
+      totalSizeBytes: stat.size,
+      executables: [],
+      siblingDlls: [],
+      assetContainers: [resolvedApk],
+      configurationModels: [],
+      android: {
+        containerType: detection.containerType ?? "APK",
+        apktoolAvailable: apktoolFound,
+        ...(decodedRoot ? { decodedRoot } : {}),
+        ...(manifestSummary ? { manifest: manifestSummary } : {}),
+        ...(assetsByCategory ? { assetsByCategory } : {}),
+        notes
+      },
+      decompilationEngineAvailable: false,
+      decompilationBackend: "none",
+      summary: {
+        totalDialogs: 0,
+        totalIcons: 0,
+        totalCliFlags: 0,
+        totalPluginExports: 0,
+        totalDisassembledInstructions: 0,
+        totalDecompiledFunctions: 0
+      },
+      recommendations
+    };
+
+    if (options.outputDir) {
+      const outDir = path.resolve(options.outputDir);
+      await fs.mkdir(outDir, { recursive: true });
+      await fs.writeFile(path.join(outDir, "audit-report.json"), JSON.stringify(report, null, 2), "utf-8");
+      await fs.writeFile(path.join(outDir, "audit-report.md"), this.generateMarkdownReport(report), "utf-8");
+    }
+
+    return report;
+  }
+
   private static async auditExecutable(
     fullPath: string,
     relPath: string,
@@ -497,6 +651,27 @@ export class ApplicationAuditor {
     lines.push(`- **Decompiled C Functions:** ${report.summary.totalDecompiledFunctions}`);
     lines.push(`- **Configuration Models:** ${report.configurationModels.length}`);
     lines.push("");
+
+    if (report.android) {
+      const a = report.android;
+      lines.push("## Android Package");
+      lines.push(`- **Container:** ${a.containerType}`);
+      lines.push(`- **apktool:** ${a.apktoolAvailable ? (a.decodedRoot ? "decoded" : "present (decode failed — see notes)") : "not available (no decode)"}`);
+      if (a.decodedRoot) lines.push(`- **Decoded tree:** \`${a.decodedRoot}\``);
+      if (a.manifest) {
+        lines.push(`- **Package:** \`${a.manifest.package}\` (versionName ${a.manifest.versionName ?? "?"}, versionCode ${a.manifest.versionCode ?? "?"})`);
+        lines.push(`- **SDK:** min ${a.manifest.minSdk ?? "?"} / target ${a.manifest.targetSdk ?? "?"}`);
+        lines.push(`- **Permissions (${a.manifest.permissions.length}):** ${a.manifest.permissions.join(", ") || "none"}`);
+      }
+      if (a.assetsByCategory) {
+        const cats = Object.entries(a.assetsByCategory)
+          .map(([k, v]) => `${k}: ${v.count}`)
+          .join(", ");
+        lines.push(`- **Decoded assets:** ${cats}`);
+      }
+      for (const note of a.notes) lines.push(`- **Note:** ${note}`);
+      lines.push("");
+    }
 
     if (report.primaryExecutable) {
       lines.push("## Primary Executable");

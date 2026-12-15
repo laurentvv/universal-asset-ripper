@@ -539,7 +539,7 @@ program
     const spinner = startSpinner(`Running automated application audit on: ${chalk.cyan(targetDir)}...`, opts.json);
     try {
       const resolved = path.resolve(targetDir);
-      const report = await ApplicationAuditor.auditDirectory(resolved, {
+      const report = await ApplicationAuditor.auditTarget(resolved, {
         outputDir: opts.output,
         maxDepth: opts.maxDepth,
         decompile: opts.decompile !== false
@@ -556,10 +556,37 @@ program
       console.log(chalk.bold("──────────────────────────────────────────────────────────"));
       console.log(chalk.bold.magenta(`  Application Reverse Engineering Audit: ${chalk.white(report.appName)}`));
       console.log(chalk.bold("──────────────────────────────────────────────────────────"));
-      console.log(`  Target Directory:    ${chalk.white(report.targetDirectory)}`);
+      console.log(`  Target:              ${chalk.white(report.targetDirectory)}`);
       console.log(`  Engine Detected:     ${chalk.yellow(report.engine.toUpperCase())} (${Math.round(report.confidence * 100)}%)`);
       console.log(`  Total Files:         ${chalk.cyan(report.totalFiles.toLocaleString())} (${(report.totalSizeBytes / 1024 / 1024).toFixed(2)} MB)`);
       console.log();
+
+      if (report.android) {
+        const a = report.android;
+        console.log(chalk.bold("  Android Package:"));
+        console.log(`   ✔ ${chalk.bold("Container:")}     ${chalk.green(a.containerType)}`);
+        console.log(`   ✔ ${chalk.bold("apktool:")}        ${a.apktoolAvailable ? (a.decodedRoot ? chalk.green("decoded") : chalk.yellow("present (decode failed — see notes)")) : chalk.yellow("not available (no decode)")}`);
+        if (a.manifest) {
+          console.log(`   ✔ ${chalk.bold("Package:")}       ${chalk.cyan(a.manifest.package)} (versionName ${a.manifest.versionName ?? "?"})`);
+          console.log(`   ✔ ${chalk.bold("SDK:")}           min ${a.manifest.minSdk ?? "?"} / target ${a.manifest.targetSdk ?? "?"}`);
+          console.log(`   ✔ ${chalk.bold("Permissions:")}   ${chalk.cyan(String(a.manifest.permissions.length))} declared`);
+        }
+        if (a.decodedRoot) {
+          console.log(`   ✔ ${chalk.bold("Decoded tree:")}  ${chalk.cyan(a.decodedRoot)}`);
+        }
+        for (const note of a.notes) {
+          console.log(`   - ${chalk.dim(note)}`);
+        }
+        console.log();
+        for (const rec of report.recommendations) {
+          console.log(`   → ${chalk.white(rec)}`);
+        }
+        if (opts.output) {
+          console.log();
+          console.log(`  Audit report saved to: ${chalk.cyan(opts.output)} (audit-report.json & audit-report.md)`);
+        }
+        return;
+      }
 
       console.log(chalk.bold("  Summary of Recovered Artifacts:"));
       console.log(`   ✔ ${chalk.bold("Dialog Templates:")}     ${chalk.green(report.summary.totalDialogs)} embedded Win32 dialogs`);

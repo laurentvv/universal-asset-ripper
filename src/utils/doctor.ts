@@ -121,7 +121,7 @@ export async function runDoctor(env: NodeJS.ProcessEnv = process.env): Promise<D
     found: apktool !== null,
     required: false,
     version: apktool ?? undefined,
-    hint: "Optional, needed for Android APK decode (manifest, resources, assets): https://apktool.org or scoop install apktool"
+    hint: "Optional, needed for Android APK decode (manifest, resources, assets): https://apktool.org (scoop install apktool on Windows, brew install apktool on macOS)"
   });
 
   return { ok: checks.filter((c) => c.required).every((c) => c.found), checks };

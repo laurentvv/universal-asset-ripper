@@ -226,7 +226,7 @@ export async function callTool(name: string, args: ToolArgs) {
       if (outputDir) await assertAllowed("outputDir", outputDir);
       const maxDepth = typeof args?.maxDepth === "number" ? args.maxDepth : undefined;
       const decompile = typeof args?.decompile === "boolean" ? args.decompile : true;
-      const result = await ApplicationAuditor.auditDirectory(targetDir, {
+      const result = await ApplicationAuditor.auditTarget(targetDir, {
         outputDir,
         maxDepth,
         decompile
@@ -447,13 +447,13 @@ export function createMcpServer(): Server {
         },
         {
           name: "ripper_audit_directory",
-          description: "Run automated end-to-end reverse engineering, asset discovery, PE resource extraction, and multi-binary audit across an application directory.",
+          description: "Run automated end-to-end reverse engineering, asset discovery, PE resource extraction, and multi-binary audit across an application directory (Android APK files are routed to the apktool decode audit).",
           inputSchema: {
             type: "object",
             properties: {
               targetDir: {
                 type: "string",
-                description: "Path to the application or game installation directory"
+                description: "Path to the application or game installation directory, or to an .apk file"
               },
               outputDir: {
                 type: "string",

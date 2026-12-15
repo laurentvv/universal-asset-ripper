@@ -1,6 +1,6 @@
 # Complete Functional REA Workflow: Multi-Engine Reverse Engineering & Recovery
 
-This document outlines the state-of-the-art **Functional Reverse Engineering Workflow** established by combining **Universal Asset Ripper** and **REA v6.8.0** with five decompiler engines (**Ghidra**, **Cutter**, **Hopper**, **IDA Pro**, and **GNU Binutils**).
+This document outlines the state-of-the-art **Functional Reverse Engineering Workflow** established by combining **Universal Asset Ripper** and **REA v7.1.0** with five decompiler engines (**Ghidra**, **Cutter**, **Hopper**, **IDA Pro**, and **GNU Binutils**).
 
 It provides an end-to-end methodology to analyze, deconstruct, and recover desktop applications and game assets with the highest quality standards.
 
