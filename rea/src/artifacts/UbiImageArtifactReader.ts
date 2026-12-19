@@ -46,14 +46,16 @@ type UbiEntry = ArtifactEntry & {
   readonly formatMetadata: UbiVolumeMetadata;
 };
 
-/** Inventory UBI volumes and reassemble them from their logical eraseblocks. */
 export class UbiImageArtifactReader implements ArtifactReader {
   readonly format = "ubi-image" as const;
   readonly #scope = new ArtifactResourceScope();
   readonly #entries = new Map<string, UbiEntry>();
   readonly #lifecycle = new ArtifactStreamLifecycle(LABEL);
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #image: UbiImage | undefined;
 
   constructor(path: string, admitted?: StableRegularFileDescriptor) {
@@ -80,11 +82,7 @@ export class UbiImageArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       await this.#source.read(signal);
     });
     this.#assertOpen(signal);
@@ -244,7 +242,6 @@ function volumeStream(
       return;
     }
     const { stream, closed } = active;
-    // The inner stream settles its descriptor read even while delivery is paused.
     abortFailure = closed.then(() => {
       const physical = stream.errored;
       return physical === null || physical === cancelled()
@@ -310,7 +307,6 @@ const volumeFacts = (volume: UbiVolume) => ({
   extractable: volume.extractRefusal === null,
 });
 
-/** The returned entry, without the reader's private LEB mapping. */
 const publicEntry = ({ volume: _volume, ...entry }: UbiEntry): ArtifactEntry =>
   entry;
 

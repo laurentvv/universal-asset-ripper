@@ -1,3 +1,4 @@
+import { hexLiteral } from "../../domain/hexLiteral.js";
 import {
   observeElfStringTableEntry,
   elfStringTableText,
@@ -9,6 +10,7 @@ import { readElfRawTableDeclarations } from "../../domain/elfRawTableDeclaration
 import { assertArtifactReadActive } from "../../resources/index.js";
 import {
   readElfFixedHeader,
+  requireElfMagic,
   type ElfFixedHeader,
 } from "../../domain/elfFixedHeader.js";
 import {
@@ -51,6 +53,7 @@ import type { ElfCompressedSectionResult } from "../../domain/native/elfCompress
 import type { ZstandardFramePause } from "../../domain/compression/zstandardExactFrame.js";
 import { ZstandardFrameAllowanceError } from "../../domain/compression/zstandardFrameAllowance.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 import { decodeFdoNote, type FdoDecodeBudget } from "./ElfFdoNote.js";
 import type { PrefixedByteSource } from "../../domain/byteSource.js";
 
@@ -133,13 +136,7 @@ const requireElfRange = (
   offset: number,
   length: number,
 ): void => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(length) ||
-    offset < 0 ||
-    length < 0 ||
-    offset > fileSize - length
-  )
+  if (!isSafeByteRange(offset, length) || offset > fileSize - length)
     fail(
       `ELF range ${String(offset)} + ${String(length)} leaves the artifact.`,
     );
@@ -335,8 +332,6 @@ const AUXV_TYPE_NAMES: Readonly<Record<number, string>> = {
   51: "AT_MINSIGSTKSZ",
 };
 
-const hexWord = (val: bigint | number): string => `0x${val.toString(16)}`;
-
 // Linux ELF32 core-writer ABIs with established NT_PRPSINFO UID/GID widths.
 // The native and compatibility writers store sizeof(elf_prpsinfo).
 const LINUX_ELF32_PRPSINFO_ID_WIDTH: Readonly<Partial<Record<number, 2 | 4>>> =
@@ -511,9 +506,9 @@ const decodeCoreFile = (
     const pathBuf = descriptor.subarray(strPos, nullIdx);
     strPos = nullIdx + 1;
     mappings[i] = {
-      start_address: hexWord(start),
-      end_address: hexWord(end),
-      file_offset_pages: hexWord(offsetPages),
+      start_address: hexLiteral(start),
+      end_address: hexLiteral(end),
+      file_offset_pages: hexLiteral(offsetPages),
       path: pathBuf.toString("latin1"),
       path_hex: pathBuf.toString("hex"),
     };
@@ -614,7 +609,7 @@ const decodeCoreAuxv = (
     auxv[i] = {
       type: aType,
       type_name: AUXV_TYPE_NAMES[aType] ?? null,
-      value: hexWord(aVal),
+      value: hexLiteral(aVal),
     };
   }
 
@@ -782,6 +777,7 @@ const parseElfNoteSteps = function* (
   visitNote: VisitElfNote,
 ): ElfNoteSteps<ElfNoteTableScan> {
   const headerBytes = yield* readElfStep(fileSize, 0, Math.min(fileSize, 64));
+  requireElfMagic(headerBytes, "elf");
   const fixed = readElfFixedHeader(headerBytes, fileSize);
   if (!fixed.ok) return fail(fixed.error);
   const header = fixed.value;
@@ -1450,6 +1446,7 @@ export function* readGnuPropertyWordsSteps(
   const found = new Map<number, GnuPropertyWord>();
   for (const { offset, size } of propertyRanges) {
     let cursor = 0;
+    let previousType: number | undefined;
     let base = 0;
     let window = new BinaryReader(Buffer.alloc(0), little, "elf-notes");
     while (cursor < size) {
@@ -1475,6 +1472,11 @@ export function* readGnuPropertyWordsSteps(
       const step = Math.ceil((8 + dataSize) / propertyAlign) * propertyAlign;
       if (cursor + step > size)
         failTruncated("ELF GNU property record is truncated.");
+      if (previousType !== undefined && type <= previousType)
+        fail(
+          "ELF GNU property types must be strictly increasing within a note.",
+        );
+      previousType = type;
       if (
         type === GNU_PROPERTY_X86_FEATURE_1_AND ||
         type === GNU_PROPERTY_AARCH64_FEATURE_1_AND

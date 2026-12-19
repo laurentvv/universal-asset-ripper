@@ -1,4 +1,5 @@
 import { boundedList, describeBoundedList } from "../boundedList.js";
+import { parentPath } from "../inventoryParentPath.js";
 import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import {
   STATE_PATH_INPUTS,
@@ -26,8 +27,6 @@ const SHARED_PARENTS = [
   ".local",
 ];
 
-const folderOf = (path: string) => path.split("/").slice(0, -1).join("/");
-
 /**
  * A home file's top state folder: its folder in a shared folder, such as
  * `.config/MuseScore`, the hidden folder of the home it lies in, or else its
@@ -41,7 +40,7 @@ const topFolder = (file: string): string => {
   const [first = file] = rest;
   if (rest.length === 1) return file;
   if (shared !== undefined) return `${shared}/${first}`;
-  return first.startsWith(".") ? first : folderOf(file);
+  return first.startsWith(".") ? first : parentPath(file);
 };
 
 /**
@@ -75,7 +74,7 @@ export const unownedChangedFolders = (
     )
       continue;
     folders.add(
-      [topFolder(home), folderOf(home)].find(
+      [topFolder(home), parentPath(home)].find(
         (folder) => folder.length > 0 && !holdingOwned.has(folder),
       ) ?? home,
     );
@@ -116,7 +115,7 @@ export const isLockFile = (
 ): boolean => {
   if (isLockName(file)) return true;
   const name = file.split("/").at(-1) ?? "";
-  const folder = folderOf(file);
+  const folder = parentPath(file);
   const besideItsFile = siblingLockTargets(file).some((locked) =>
     recorded.has(folder.length === 0 ? locked : `${folder}/${locked}`),
   );
@@ -311,17 +310,15 @@ export const leftOutFiles = (
   selectedFiles: readonly string[] = [],
 ) => {
   const recorded = new Set(files.keys());
+  const selected = new Set(selectedFiles);
   const besideRecordedFile = (home: string) => {
-    const folder = folderOf(home);
+    const folder = parentPath(home);
     return siblingLockTargets(home).some((locked) =>
       recorded.has(folder.length === 0 ? locked : `${folder}/${locked}`),
     );
   };
   const isLeftOut = (home: string) => {
-    if (
-      !isLockFile(home, stateDirectories, recorded) ||
-      selectedFiles.includes(home)
-    )
+    if (!isLockFile(home, stateDirectories, recorded) || selected.has(home))
       return false;
     // A lock named for a file beside it is the app's, even when a title made it a document. A document that merely ends in `.lock` stays.
     return besideRecordedFile(home) || files.get(home)?.role !== "document";
