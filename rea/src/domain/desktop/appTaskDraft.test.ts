@@ -4,14 +4,41 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
-import type { DesktopTaskCheck } from "./appTask.js";
-import { evaluateTaskChecks } from "./appTaskChecks.js";
 import { draftTaskFiles, type TaskDraftFile } from "./appTaskDraft.js";
-import { statePath, xml } from "./appTaskDraft.fixture.js";
+import {
+  draftOf,
+  expectedValueCheck,
+  passing as passingChecks,
+  statePath,
+  xml,
+} from "./appTaskDraft.fixture.js";
+import { innermost } from "./appTaskDraftNamed.js";
 import { leftOutFiles } from "./appExportUnowned.js";
 import type { DesktopStatePath } from "./desktopState.js";
 import { xmlView } from "./stateFormats.js";
 import { locatePointer } from "./viewPointer.js";
+
+describe("innermost draft pointers", () => {
+  it("keeps empty and single-pointer inputs", () => {
+    expect(innermost([])).toEqual([]);
+    expect(innermost([""])).toEqual([""]);
+  });
+
+  it("drops listed containers and keeps duplicate leaves in input order", () => {
+    expect(
+      innermost(["/ab", "/a/x", "/a", "", "/a/x/deep", "/a/z", "/a/x/deep"]),
+    ).toEqual(["/ab", "/a/x/deep", "/a/z", "/a/x/deep"]);
+  });
+
+  it("uses slash boundaries while preserving escaped separators", () => {
+    expect(innermost(["/a~1b", "/a", "/a/b", "/a~0b", "/ab"])).toEqual([
+      "/a~1b",
+      "/a/b",
+      "/a~0b",
+      "/ab",
+    ]);
+  });
+});
 
 type Format = DesktopStatePath["format"];
 
@@ -45,12 +72,7 @@ const text = (...lines: string[]) => ({
 });
 
 const draft = (files: Record<string, DesktopStatePath>) =>
-  draftTaskFiles(
-    new Map(Object.entries(files)),
-    (home) => home !== "elsewhere",
-    { seed: 0, end: 1 },
-    leftOutFiles(new Map(Object.entries(files)), [], []),
-  );
+  draftOf(files, [], [], (home) => home !== "elsewhere");
 
 it("omits checks for a lock left out of a selected folder but retains an explicitly selected lock", () => {
   const files = new Map(
@@ -161,17 +183,6 @@ describe("draftTaskFiles", () => {
       ],
     });
   });
-});
-
-const expectedValueCheck = (
-  file: string,
-  pointer: string,
-  value: JsonValue,
-) => ({
-  kind: "value_equals",
-  file,
-  pointer,
-  value,
 });
 
 describe("draftTaskFiles for structured views", () => {
@@ -593,14 +604,7 @@ const passing = (
   suggested: TaskDraftFile["suggested"] | undefined,
   view: JsonValue,
   format: Format = "xml",
-) =>
-  evaluateTaskChecks(
-    (suggested ?? []).map((check, index) => ({
-      ...check,
-      id: `c${String(index)}`,
-    })) as DesktopTaskCheck[],
-    new Map([[file, { format, view }]]),
-  ).map(({ passed }) => passed);
+) => passingChecks(file, view, suggested ?? [], format);
 
 describe("draftTaskFiles for runs added or removed whole", () => {
   it("suggests the paragraph's text where an edit adds or removes a run holding text, which other text in the run fails", () => {

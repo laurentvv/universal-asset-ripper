@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
-import { diffNamedMembers, diffStateViews } from "./stateChanges.js";
+import {
+  diffNamedMembers,
+  diffStateViews,
+  sqliteRowKey,
+} from "./stateChanges.js";
 import { keyfileView } from "./stateFormats.js";
 import { locatePointer, resolvePointer } from "./viewPointer.js";
 
@@ -100,6 +104,23 @@ describe("diffStateViews", () => {
       removed: ["notes:[2]", 'log:["x"]#1'],
       changed: ["notes:[1]"],
     });
+  });
+
+  it("keeps first occurrences and unknown positions in wide SQLite keys", () => {
+    const columns = Array.from({ length: 128 }, (_, index) => `field_${index}`);
+    columns[0] = columns[127]!;
+    const positions = Array.from({ length: 63 }, (_, index) => 126 - index);
+    const key = [
+      ...positions.map((position) => columns[position]!),
+      columns[127]!,
+    ];
+    const row = columns.map((_, index) => index);
+    const identify = sqliteRowKey(columns, key);
+    expect(identify(row)).toBe(JSON.stringify([...positions, 0]));
+    expect(identify(row.slice(1, 20))).toBeUndefined();
+    expect(
+      sqliteRowKey(columns, [...key.slice(0, -1), "missing"])(row),
+    ).toBeUndefined();
   });
 
   it("compares NULL primary-key rows as a multiset while retaining keyed matches", () => {
@@ -433,6 +454,15 @@ describe("archive entry format changes", () => {
   });
 });
 
+const listItem = (attributes: Record<string, string>) => ({
+  name: "item",
+  attributes,
+  children: [],
+});
+
+const listArchive = (sha256: string, children: JsonValue[]): JsonValue =>
+  xmlArchive("list.xml", sha256, { name: "list", attributes: {}, children });
+
 describe("diffStateViews zip member pairing", () => {
   it("compares counterparts by the evaluator's pointer rules, a bracketed key against an array as a selector", () => {
     const keyed = { "[name=x]": 1 };
@@ -479,22 +509,13 @@ describe("diffStateViews zip member pairing", () => {
   });
 
   it("pairs each element with at most one in the other version, so one split in two is an addition", () => {
-    const item = (attributes: Record<string, string>) => ({
-      name: "item",
-      attributes,
-      children: [],
-    });
-    const archive = (items: JsonValue[]): JsonValue =>
-      xmlArchive("list.xml", String(items.length), {
-        name: "list",
-        attributes: {},
-        children: items,
-      });
+    const archive = (items: JsonValue[]) =>
+      listArchive(String(items.length), items);
 
     const difference = diffStateViews(
       "zip",
-      archive([item({ a: "x", b: "y" })]),
-      archive([item({ b: "y" }), item({ a: "x" })]),
+      archive([listItem({ a: "x", b: "y" })]),
+      archive([listItem({ b: "y" }), listItem({ a: "x" })]),
     );
 
     const items = "/entries/[name=list.xml]/view/root/children";
@@ -515,17 +536,8 @@ describe("diffStateViews zip member pairing", () => {
 
 describe("diffStateViews zip member pairing by identity", () => {
   it("pairs an element by an attribute both versions keep, so another attribute's new value is a change", () => {
-    const item = (attributes: Record<string, string>) => ({
-      name: "item",
-      attributes,
-      children: [],
-    });
-    const archive = (color: string): JsonValue =>
-      xmlArchive("list.xml", color, {
-        name: "list",
-        attributes: {},
-        children: [item({ color, id: "1" }), item({ id: "2" })],
-      });
+    const archive = (color: string) =>
+      listArchive(color, [listItem({ color, id: "1" }), listItem({ id: "2" })]);
 
     expect(
       diffStateViews("zip", archive("red"), archive("green")),
@@ -541,15 +553,11 @@ describe("diffStateViews zip member pairing by identity", () => {
   });
 
   it("counts every attribute of an identified element, so a selector it shares names nothing removed", () => {
-    const archive = (first: string, second: string): JsonValue =>
-      xmlArchive("list.xml", first, {
-        name: "list",
-        attributes: {},
-        children: [
-          { name: "item", attributes: { id: "1", color: first } },
-          { name: "item", attributes: { color: second } },
-        ],
-      });
+    const archive = (first: string, second: string) =>
+      listArchive(first, [
+        { name: "item", attributes: { id: "1", color: first } },
+        { name: "item", attributes: { color: second } },
+      ]);
 
     expect(
       diffStateViews("zip", archive("red", "blue"), archive("blue", "red")),

@@ -24,6 +24,7 @@ export interface CursorPluginBundleInput {
     };
   };
   readonly packageVersion: string;
+  readonly skillContent?: string;
   readonly logoExists: boolean;
   readonly skillNames: readonly string[];
   readonly skillFrontmatter: {
@@ -51,6 +52,12 @@ export interface CursorPluginInspection {
 export function cursorPluginBundleIssues(
   input: CursorPluginBundleInput,
 ): readonly CursorPluginBundleIssue[];
+
+export function pinnedSkillText(
+  content: string,
+  packageName: string,
+  packageVersion: string,
+): string;
 
 export function syncCursorPluginSkill(options: {
   readonly root: string;

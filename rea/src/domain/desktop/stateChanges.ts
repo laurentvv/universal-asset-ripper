@@ -1,5 +1,6 @@
 import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
+import { countValues } from "../valueCounts.js";
 import type { DesktopStateFormat } from "./stateFormats.js";
 import { holdsTagOnly, pairMembers } from "./memberPairing.js";
 import { memberLookup } from "./viewPointer.js";
@@ -39,9 +40,10 @@ interface PointerPath {
 
 const found = (): Found => ({ listed: [], count: 0 });
 
-const countListed = (into: Found, value: string): void => {
-  into.count += 1;
-  if (into.listed.length < MAX_LISTED) into.listed.push(value);
+const countListed = (into: Found, value: string, count = 1): void => {
+  into.count += count;
+  for (let i = 0; i < count && into.listed.length < MAX_LISTED; i += 1)
+    into.listed.push(value);
 };
 
 const pointerOf = (path: PointerPath): string =>
@@ -231,16 +233,12 @@ const lineDifference = (
   before: JsonValue,
   after: JsonValue,
 ): DesktopStateDifference => {
-  const counts = new Map<string, number>();
-  for (const line of textViewLines(before))
-    counts.set(line, (counts.get(line) ?? 0) - 1);
+  const counts = countValues(textViewLines(before));
   for (const line of textViewLines(after))
-    counts.set(line, (counts.get(line) ?? 0) + 1);
+    counts.set(line, (counts.get(line) ?? 0) - 1);
   const [added, removed] = [found(), found()];
-  for (const [line, count] of counts) {
-    for (let index = 0; index < count; index += 1) countListed(added, line);
-    for (let index = 0; index > count; index -= 1) countListed(removed, line);
-  }
+  for (const [line, count] of counts)
+    countListed(count > 0 ? removed : added, line, Math.abs(count));
   return listedDifference("lines", added, removed, found());
 };
 
@@ -278,13 +276,36 @@ const unreadTables = (view: JsonValue): string[] =>
     .filter(([, table]) => isRecord(table) && typeof table.error === "string")
     .map(([name]) => name);
 
+const sqliteKeyIndexes = (
+  columns: readonly JsonValue[],
+  key: readonly JsonValue[],
+): readonly number[] => {
+  if (key.length < 64) return key.map((column) => columns.indexOf(column));
+
+  // Index only key columns, stopping once their first positions are known.
+  const remaining = new Set(key);
+  const positions = new Map<JsonValue, number>();
+  for (
+    let index = 0;
+    index < columns.length && remaining.size > 0;
+    index += 1
+  ) {
+    if (!(index in columns)) continue;
+    const column = columns[index]!;
+    if (remaining.delete(column) && !Number.isNaN(column))
+      positions.set(column, index);
+  }
+  return key.map((column) => positions.get(column) ?? -1);
+};
+
 /** Resolve primary-key columns once. A nullable key cannot identify a row. */
 export const sqliteRowKey = (
   columns: readonly JsonValue[],
   key: readonly JsonValue[],
 ) => {
-  const indexes = key.map((column) => columns.indexOf(column));
-  if (indexes.length === 0 || indexes.includes(-1)) return () => undefined;
+  if (key.length === 0) return () => undefined;
+  const indexes = sqliteKeyIndexes(columns, key);
+  if (indexes.includes(-1)) return () => undefined;
   return (row: readonly JsonValue[]): string | undefined =>
     indexes.every((index) => row[index] !== null && row[index] !== undefined)
       ? JSON.stringify(indexes.map((index) => row[index]))
@@ -329,11 +350,10 @@ const rowEntries = (
 const truncatedView = (view: JsonValue): boolean => {
   if (!isRecord(view)) return false;
   if (view.truncated === true || view.tables_truncated === true) return true;
-  return (
-    unreadTables(view).length > 0 ||
-    Object.values(tablesOf(view)).some(
-      (table) => isRecord(table) && table.truncated === true,
-    )
+  return Object.values(tablesOf(view)).some(
+    (table) =>
+      isRecord(table) &&
+      (typeof table.error === "string" || table.truncated === true),
   );
 };
 

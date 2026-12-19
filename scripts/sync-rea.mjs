@@ -42,6 +42,27 @@ async function getRemoteTags() {
   return tags;
 }
 
+/**
+ * HEAD sha of the upstream default branch. The version check only compares
+ * release tags, so a main branch carrying unreleased work past the newest tag
+ * is invisible — this probe surfaces that drift.
+ */
+async function getRemoteHead() {
+  try {
+    const { stdout } = await exec("git", ["ls-remote", UPSTREAM_URL, "HEAD"]);
+    const sha = (stdout.trim().split("\n")[0] || "").split(/\s+/)[0] || "";
+    return sha.length === 40 ? sha : null;
+  } catch {
+    return null; // network hiccup: drift stays unknown, never blocks the sync
+  }
+}
+
+function printHeadDrift(latestTag, headSha) {
+  if (!headSha || headSha === latestTag.sha) return;
+  console.log(`[DRIFT] Upstream main has unreleased commits past the latest release: HEAD ${headSha.slice(0, 7)} vs ${latestTag.tag} ${latestTag.sha.slice(0, 7)}.`);
+  console.log("        Releases-only syncs miss that work: skim the upstream CHANGELOG 'Unreleased' section (https://github.com/morluto/rea/blob/main/CHANGELOG.md) for anything worth porting.");
+}
+
 async function copyDir(src, dest, ignoreList = [".git", "node_modules", ".cache"]) {
   await fs.mkdir(dest, { recursive: true });
   const entries = await fs.readdir(src, { withFileTypes: true });
@@ -159,6 +180,7 @@ async function main() {
 
   const latestTag = tags[0];
   console.log(`Latest upstream release    : ${latestTag.version} (${latestTag.tag}, sha: ${latestTag.sha.slice(0, 7)})`);
+  printHeadDrift(latestTag, await getRemoteHead());
 
   const targetTag = requestedRef ? requestedRef : latestTag.tag;
   const targetVer = requestedRef ? requestedRef.replace(/^rea-agents-/, "") : latestTag.version;
@@ -170,6 +192,7 @@ async function main() {
       console.log(`\n[UPDATE AVAILABLE] A newer version is available: ${localVer} -> ${latestTag.version}`);
       console.log("Run 'npm run sync:rea' to perform the update.");
     }
+    printHeadDrift(latestTag, await getRemoteHead());
     return;
   }
 

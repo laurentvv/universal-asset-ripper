@@ -21,6 +21,8 @@ export interface EngineDetails {
   isIL2CPP?: boolean;
   isMono?: boolean;
   encrypted?: boolean;
+  /** File recognized as this format but cut short (magic/header incomplete) */
+  truncated?: boolean;
   entryPoint?: string;
   markersFound: string[];
   detectedFiles: string[];

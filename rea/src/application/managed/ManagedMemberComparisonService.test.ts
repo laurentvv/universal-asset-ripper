@@ -42,13 +42,15 @@ it("reads the retained parent of a supplied managed-members summary", () => {
     lookup,
   );
   if (!compared.ok) throw compared.error;
+  expect(compared.value.evidence.parameters).toEqual({
+    left_evidence_id: left.evidence_id,
+    right_evidence_id: right.evidence_id,
+  });
   expect(compared.value.sources.map(({ evidence_id }) => evidence_id)).toEqual([
     left.evidence_id,
     right.evidence_id,
   ]);
 
-  // Without the parent in the ledger, the summary names a missing parent.
-  // left/right must stay distinct for the comparison schema.
   const orphanId = `ev_${"a".repeat(64)}`;
   const orphanSummary = createEvidence(
     unknownTarget("derived-from-linked-evidence"),

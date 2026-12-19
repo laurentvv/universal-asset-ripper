@@ -16,6 +16,12 @@ import type { DecompilerBackendType } from "../decompiler/types.js";
 import { ApplicationAuditor } from "../pipeline/application-auditor.js";
 
 const DEFAULT_INSPECT_LIMIT = 200;
+// Page cap for the inspect asset list, mirroring the vendored rea engine's per-view
+// byte budget (ANALYSIS_VIEW_PAGE_BYTES): totals always cover every asset, the list
+// itself is what stays bounded.
+const DEFAULT_INSPECT_PAGE_BYTES = 1024 * 1024;
+const MIN_INSPECT_PAGE_BYTES = 4096;
+const MAX_INSPECT_PAGE_BYTES = 10 * 1024 * 1024;
 
 type ToolArgs = Record<string, unknown> | undefined;
 
@@ -70,6 +76,55 @@ function optionalLimit(args: ToolArgs): number {
     throw new Error("Invalid argument 'limit': expected a non-negative integer.");
   }
   return value;
+}
+
+function optionalOffset(args: ToolArgs): number {
+  const value = args?.offset;
+  if (value === undefined || value === null) return 0;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new Error("Invalid argument 'offset': expected a non-negative integer.");
+  }
+  return value;
+}
+
+function inspectPageBytes(): number {
+  const raw = Number(process.env.UAR_INSPECT_PAGE_BYTES);
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_INSPECT_PAGE_BYTES;
+  return Math.min(MAX_INSPECT_PAGE_BYTES, Math.max(MIN_INSPECT_PAGE_BYTES, raw));
+}
+
+/**
+ * Admit asset entries while their serialized JSON stays under a byte budget — a port of the
+ * vendored rea engine's row byte budgets (byteBoundedViewRows.ts): rows are admitted while they
+ * fit, and a single oversized row is still returned alone so callers always make progress.
+ * Returns the page plus coverage facts (nextOffset / exhausted) for fetching the next one.
+ */
+export function pageAssetsByByteBudget(
+  assets: unknown[],
+  offset: number,
+  limit: number,
+  budgetBytes: number
+): { items: unknown[]; nextOffset: number | null; exhausted: boolean; byteLimited: boolean } {
+  const window = assets.slice(offset);
+  const items: unknown[] = [];
+  let used = 0;
+  let index = 0;
+  while (index < window.length && items.length < limit) {
+    const row = JSON.stringify(window[index]);
+    const size = (row?.length ?? 0) + 1; // +1: separator/comma
+    if (items.length > 0 && used + size > budgetBytes) break;
+    items.push(window[index]);
+    used += size;
+    index += 1;
+  }
+  const exhausted = offset + items.length >= assets.length;
+  return {
+    items,
+    nextOffset: exhausted ? null : offset + items.length,
+    exhausted,
+    // stopped before the end of the list and before the count cap: the byte budget cut the page
+    byteLimited: index < window.length && items.length < limit
+  };
 }
 
 let configuredRoots: string[] | undefined;
@@ -136,15 +191,27 @@ export async function callTool(name: string, args: ToolArgs) {
       const targetPath = requireString(args, "targetPath");
       await assertAllowed("targetPath", targetPath);
       const limit = optionalLimit(args);
+      const offset = optionalOffset(args);
       const aesKey = optionalString(args, "aesKey");
       const { adapter } = await AdapterRegistry.resolveAdapter(targetPath);
       const manifest = await adapter.inspect(targetPath, { aesKey });
-      // Large games have tens of thousands of assets: return totals plus a bounded asset list
+      // Large games have tens of thousands of assets: totals cover every asset while the list
+      // itself is paged under both a count cap and a byte budget, with coverage facts so callers
+      // fetch the next page (offset) instead of re-listing from zero.
+      const page = pageAssetsByByteBudget(manifest.assets, offset, limit, inspectPageBytes());
       return jsonResult({
         ...manifest,
-        assets: manifest.assets.slice(0, limit),
-        assetsReturned: Math.min(limit, manifest.assets.length),
-        assetsTruncated: manifest.assets.length > limit
+        assets: page.items,
+        assetsReturned: page.items.length,
+        assetsTruncated: !page.exhausted,
+        coverage: {
+          offset,
+          returned: page.items.length,
+          total: manifest.assets.length,
+          nextOffset: page.nextOffset,
+          exhausted: page.exhausted,
+          byteLimited: page.byteLimited
+        }
       });
     }
 
@@ -292,7 +359,12 @@ export function createMcpServer(): Server {
               limit: {
                 type: "integer",
                 minimum: 0,
-                description: "Maximum number of assets to return in the list (default 200). Totals always cover every asset."
+                description: "Maximum number of assets per page (default 200). The page also respects a byte budget, so it may stop earlier; use coverage.nextOffset to continue. Totals always cover every asset."
+              },
+              offset: {
+                type: "integer",
+                minimum: 0,
+                description: "Index of the first asset to return (default 0). Pass coverage.nextOffset from a previous page to fetch the next one."
               },
               aesKey: {
                 type: "string",
