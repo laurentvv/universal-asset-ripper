@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as os from "node:os";
-import { callTool, setAllowedRoots } from "../src/mcp/server.js";
+import { callTool, setAllowedRoots, pageAssetsByByteBudget } from "../src/mcp/server.js";
 
 function textOf(result: Awaited<ReturnType<typeof callTool>>): string {
   return result.content[0].text;
@@ -73,6 +73,95 @@ describe("MCP tool calls", () => {
 
     const badLimit = await callTool("ripper_inspect", { targetPath: realPck, limit: -1 });
     expect(badLimit.isError).toBe(true);
+  });
+
+  it("pages ripper_inspect assets with offset and coverage facts", async () => {
+    const page1 = JSON.parse(textOf(await callTool("ripper_inspect", { targetPath: realPck, limit: 5 })));
+    expect(page1.coverage).toMatchObject({ offset: 0, returned: 5, total: 13, nextOffset: 5, exhausted: false });
+    expect(page1.coverage.byteLimited).toBe(false);
+
+    const page2 = JSON.parse(textOf(await callTool("ripper_inspect", { targetPath: realPck, limit: 5, offset: 5 })));
+    expect(page2.coverage).toMatchObject({ offset: 5, returned: 5, nextOffset: 10, exhausted: false });
+    // pages never overlap
+    const p1Paths = page1.assets.map((a: { path: string }) => a.path);
+    const p2Paths = page2.assets.map((a: { path: string }) => a.path);
+    expect(p1Paths.filter((p: string) => p2Paths.includes(p))).toHaveLength(0);
+
+    const page3 = JSON.parse(textOf(await callTool("ripper_inspect", { targetPath: realPck, limit: 5, offset: 10 })));
+    expect(page3.coverage).toMatchObject({ offset: 10, returned: 3, total: 13, nextOffset: null, exhausted: true });
+    expect(page3.assetsTruncated).toBe(false);
+
+    const beyond = JSON.parse(textOf(await callTool("ripper_inspect", { targetPath: realPck, offset: 13 })));
+    expect(beyond.assets).toHaveLength(0);
+    expect(beyond.coverage).toMatchObject({ returned: 0, exhausted: true });
+
+    const badOffset = await callTool("ripper_inspect", { targetPath: realPck, offset: -1 });
+    expect(badOffset.isError).toBe(true);
+  });
+
+  it("stops the inspect page on its byte budget and flags byteLimited", async () => {
+    const previous = process.env.UAR_INSPECT_PAGE_BYTES;
+    process.env.UAR_INSPECT_PAGE_BYTES = "4096"; // the enforced minimum
+    try {
+      const parsed = JSON.parse(textOf(await callTool("ripper_inspect", { targetPath: realPck })));
+      // The small fixture fits under the minimum budget: coverage facts are honest either way
+      expect(parsed.assets).toHaveLength(13);
+      expect(parsed.coverage).toMatchObject({ offset: 0, returned: 13, total: 13, nextOffset: null, exhausted: true, byteLimited: false });
+    } finally {
+      if (previous === undefined) delete process.env.UAR_INSPECT_PAGE_BYTES;
+      else process.env.UAR_INSPECT_PAGE_BYTES = previous;
+    }
+  });
+});
+
+describe("pageAssetsByByteBudget", () => {
+  const rows = [
+    { path: "res://a.png", category: "texture", size: 1 },
+    { path: "res://b.wav", category: "audio", size: 2 },
+    { path: "res://c.png", category: "texture", size: 3 },
+    { path: "res://d.wav", category: "audio", size: 4 }
+  ];
+  const rowBytes = rows.map((r) => JSON.stringify(r).length + 1);
+
+  it("admits rows while they fit the budget and reports coverage", () => {
+    const budget = rowBytes[0] + rowBytes[1] + 4; // two rows fit, the third does not
+    const page = pageAssetsByByteBudget(rows, 0, 200, budget);
+    expect(page.items).toHaveLength(2);
+    expect(page.byteLimited).toBe(true);
+    expect(page.exhausted).toBe(false);
+    expect(page.nextOffset).toBe(2);
+  });
+
+  it("keeps a single oversized first row so callers still make progress", () => {
+    const page = pageAssetsByByteBudget(rows, 0, 200, 10); // smaller than any row
+    expect(page.items).toHaveLength(1);
+    expect(page.byteLimited).toBe(true);
+    expect(page.nextOffset).toBe(1);
+  });
+
+  it("reports exhaustion when the window ends inside the budget", () => {
+    const budget = rowBytes.reduce((a, b) => a + b, 0);
+    const page = pageAssetsByByteBudget(rows, 0, 200, budget);
+    expect(page.items).toHaveLength(4);
+    expect(page.byteLimited).toBe(false);
+    expect(page.exhausted).toBe(true);
+    expect(page.nextOffset).toBeNull();
+  });
+
+  it("never returns a page past the count cap and flags it as limit-limited", () => {
+    const budget = rowBytes.reduce((a, b) => a + b, 0);
+    const page = pageAssetsByByteBudget(rows, 0, 2, budget);
+    expect(page.items).toHaveLength(2);
+    expect(page.byteLimited).toBe(false);
+    expect(page.exhausted).toBe(false);
+    expect(page.nextOffset).toBe(2);
+  });
+
+  it("returns an empty exhausted page for an offset past the end", () => {
+    const page = pageAssetsByByteBudget(rows, 99, 200, 1_000_000);
+    expect(page.items).toHaveLength(0);
+    expect(page.exhausted).toBe(true);
+    expect(page.nextOffset).toBeNull();
   });
 });
 

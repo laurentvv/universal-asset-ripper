@@ -32,6 +32,7 @@ Whether analyzing **Godot** archives, **Unreal Engine** IoStore/PAK containers, 
   - Heuristics and signature analysis for **Unity**, **Unreal Engine**, **Godot** and **Electron** (engine `electron` when an `app.asar` / `resources.pak` sits next to an Electron executable).
   - Application framework detection (**Delphi**, **.NET**, **Electron**, **Qt**, **Native C/C++**); the PE framework info is kept in `details.framework`.
   - **Android packages** (`.apk`, `.xapk`, `.apks`) detected as their own `android` engine.
+  - **Truncated containers reported honestly** (pattern ported from `morluto/rea`): a file cut inside a known magic — Godot `GDPC`, APK ZIP signature, `UnityFS`, Chromium PAK version header — is returned as recognized-but-truncated (`details.truncated`, `Truncated <format>` container, available/required byte counts and a re-acquire recovery note) instead of a bare `unknown`.
   - PE header architecture analysis (x86, x64, ARM64) and encryption flagging.
 * 📦 **100% Native Pure TypeScript Parsers :**
   - **Android APK :** `ripper inspect` / `ripper extract` decode APK packaging through **apktool** (`apktool d -s`, optional smali) — binary `AndroidManifest.xml` → summary (package, versions, SDK levels, permissions), `resources.arsc` → `res/`, raw `assets/`; `ripper audit <file.apk>` adds the decoded manifest summary and asset inventory to the audit report.
@@ -51,7 +52,7 @@ Whether analyzing **Godot** archives, **Unreal Engine** IoStore/PAK containers, 
   - **AES-256** keys (`--aes-key <key>`) for Unreal `.pak` and Godot PCK; `--convert` for Godot textures and Unreal textures; Unity export through AssetRipper headless web mode (`ASSETRIPPER_PATH`).
 * 🤖 **AI-Assisted Binary Analysis (`ripper rea-inspect`) :**
   - Complete vendored **[morluto/rea](https://github.com/morluto/rea)** engine (v7.1.0, breaking 7.x line) under [`rea/`](rea/) with native bridges (Ghidra, Jadx, Hopper, Cutter, Swift LLDB/UI) and direct execution (`npm run rea`).
-  - Automated upstream sync tool (`npm run sync:rea:check` and `npm run sync:rea`) to track future releases of `morluto/rea` and keep vendored source and agent skills updated automatically.
+  - Automated upstream sync tool (`npm run sync:rea:check` and `npm run sync:rea`) to track future releases of `morluto/rea` and keep vendored source and agent skills updated automatically; the check also probes upstream `main` HEAD and flags `[DRIFT]` when unreleased commits sit past the newest release tag.
   - Official agent skills in [`.zcode/skills/`](.zcode/skills/): `reverse-engineer-anything` (37 KB master skill with 8 domain guides for native SRE, Android, runtime observation, environments, desktop builds), `rea-artifact-format`, `rea-bug-fix`, `rea-analysis-optimization`, `rea-tool-design`, `leanrea`, and `clean-room-port`.
   - The whole file is scanned in overlapping chunks; false positives are filtered (hex runs longer than 64, counting tables, low entropy, repeated blocks) and counts are reported honestly (`N candidates, showing M`).
   - `--pak <file>` verifies every candidate against an Unreal pak (verified keys first); `--bundle <file>` saves the evidence bundle; `--json` prints scan + bundle.
@@ -258,7 +259,7 @@ By default the MCP tools accept any path. To confine an agent to specific folder
 | Tool Name | Description |
 | :--- | :--- |
 | `ripper_detect` | Run heuristic analysis to detect the game engine, architecture, and container type. |
-| `ripper_inspect` | Return a complete manifest of files with counts and sizes grouped by category. |
+| `ripper_inspect` | Return a complete manifest of files with counts and sizes grouped by category; the asset list is paged under a byte budget and count limit (`offset` + `coverage.nextOffset`/`exhausted`/`byteLimited` to fetch the next page, totals always complete). |
 | `ripper_extract` | Extract assets to disk with category filters and optional AES-256 decryption keys. |
 | `ripper_scan_binary` | Run Shannon entropy scans, find AES keys (optional `pakPath` verification), and extract IL2CPP metadata headers. |
 

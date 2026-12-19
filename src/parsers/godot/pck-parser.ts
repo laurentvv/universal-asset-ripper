@@ -1,4 +1,5 @@
 import * as fs from "node:fs/promises";
+import { godotPckHeaderBytes } from "../../utils/truncation.js";
 import * as path from "node:path";
 import {
   assertSafeOutputPath,
@@ -196,13 +197,17 @@ export class GodotPckParser {
       const pckStart = Number(loc.offset);
 
       const headerBuf = Buffer.alloc(128);
-      await fileHandle.read(headerBuf, 0, 128, pckStart);
+      const { bytesRead } = await fileHandle.read(headerBuf, 0, 128, pckStart);
 
       const magic = headerBuf.readUInt32LE(0);
       if (magic !== GDPC_MAGIC) return null;
 
       const formatVersion = headerBuf.readUInt32LE(4);
       if (formatVersion > 4) return null; // Unsupported future format
+      // A header cut before the fields this format version interprets is truncated, not
+      // parseable: return null so the detector's truncation probe reports it (rea engine's
+      // truncated-before-unrecognized ordering)
+      if (bytesRead < godotPckHeaderBytes(formatVersion)) return null;
       const engineMajor = headerBuf.readUInt32LE(8);
       const engineMinor = headerBuf.readUInt32LE(12);
       const enginePatch = headerBuf.readUInt32LE(16);

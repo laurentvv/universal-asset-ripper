@@ -9,6 +9,7 @@ import { PeResourceParser, type PeInfo } from "../../parsers/pe/pe-resource-pars
 import { AsarParser } from "../../parsers/electron/asar-parser.js";
 import { ChromiumPakParser } from "../../parsers/electron/chromium-pak.js";
 import { findElectronPayload } from "../../parsers/electron/electron-layout.js";
+import { probeTruncatedFormat, truncatedRecoveryNotes } from "../../utils/truncation.js";
 
 export class EngineDetector {
   /**
@@ -72,6 +73,26 @@ export class EngineDetector {
     if ([".apk", ".xapk", ".apks"].includes(ext) && (await isApkFile(filePath))) {
       const containerType =
         ext === ".apk" ? "APK" : ext === ".xapk" ? "XAPK (split bundle)" : "APKS (split bundle)";
+      const apkSize = (await fs.stat(filePath)).size;
+      // A file cut inside its four-byte ZIP signature is recognized-but-truncated, not a clean APK
+      if (apkSize < 4) {
+        return {
+          engine: "android",
+          confidence: 0.4,
+          containerType: `Truncated ${containerType}`,
+          targetPath: filePath,
+          details: {
+            framework: "Android",
+            truncated: true,
+            markersFound: [`${containerType} zip container (incomplete)`],
+            detectedFiles,
+            notes: [
+              `Truncated APK: ends inside its four-byte ZIP signature (available ${apkSize} / required 4 bytes).`,
+              "Re-acquire the complete file and retry; do not pad or cut the bytes."
+            ]
+          }
+        };
+      }
       return {
         engine: "android",
         confidence: 0.95,
@@ -241,6 +262,25 @@ export class EngineDetector {
           }
         };
       }
+    }
+
+    // 6. Truncated-format probe: a file whose leading bytes are a strict prefix of a known
+    // magic is recognized-but-truncated (rea engine's truncated-before-unrecognized ordering)
+    const truncated = await probeTruncatedFormat(filePath);
+    if (truncated) {
+      return {
+        engine: truncated.engine,
+        confidence: 0.4,
+        arch,
+        containerType: `Truncated ${truncated.format}`,
+        targetPath: filePath,
+        details: {
+          truncated: true,
+          markersFound: [`${truncated.format} (incomplete)`],
+          detectedFiles,
+          notes: truncatedRecoveryNotes(truncated)
+        }
+      };
     }
 
     return {
