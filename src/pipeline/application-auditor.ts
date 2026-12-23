@@ -132,7 +132,13 @@ export class ApplicationAuditor {
     const engineResult = await EngineDetector.detect(resolvedDir);
     const backends = await DecompilerRegistry.getAvailableBackends();
     const decompilerReady = backends.some((b) => b.found && b.capabilities.decompilation);
-    const activeDisassembler = backends.find((b) => b.found)?.id ?? "none";
+    // Name the engine that registry.disassemble() will really pick, not the first found
+    let activeDisassembler = "none";
+    try {
+      activeDisassembler = await DecompilerRegistry.resolveBackend(undefined, false);
+    } catch {
+      // none installed
+    }
 
     // 2. Discover all files
     const allFiles: { fullPath: string; relPath: string; size: number }[] = [];
@@ -182,7 +188,7 @@ export class ApplicationAuditor {
     // Designate primary executable
     let primary = executables.find((e) => !e.relativePath.includes(path.sep));
     if (!primary && executables.length > 0) {
-      primary = executables.sort((a, b) => b.sizeBytes - a.sizeBytes)[0];
+      primary = executables.toSorted((a, b) => b.sizeBytes - a.sizeBytes)[0];
     }
     if (primary) {
       primary.isPrimary = true;
@@ -228,6 +234,7 @@ export class ApplicationAuditor {
 
     // 6. Targeted Decompilation (Phase 4b) — Mandatory & automated by default
     const recommendations: string[] = [];
+    const decompileNotes: string[] = [];
     let totalDecompiledFunctions = 0;
     const shouldDecompile = options.decompile !== false;
     if (shouldDecompile) {
@@ -242,8 +249,10 @@ export class ApplicationAuditor {
             });
             primary.decompiledFunctions["WinMain"] = decResult.code;
             totalDecompiledFunctions++;
-          } catch {
-            // fallback
+          } catch (err) {
+            decompileNotes.push(
+              `WinMain decompilation of ${primary.name} failed: ${err instanceof Error ? err.message : String(err)}`
+            );
           }
         }
         // Decompile key exported functions of plugins
@@ -257,8 +266,10 @@ export class ApplicationAuditor {
               });
               dll.decompiledFunctions[fn] = decResult.code;
               totalDecompiledFunctions++;
-            } catch {
-              // ignore
+            } catch (err) {
+              decompileNotes.push(
+                `decompilation of ${dll.name}!${fn} failed: ${err instanceof Error ? err.message : String(err)}`
+              );
             }
           }
         }
@@ -268,6 +279,8 @@ export class ApplicationAuditor {
         );
       }
     }
+    // Failed decompilations are part of the report, not silent catches
+    recommendations.push(...decompileNotes);
 
     // 7. Summarize & Generate Recommendations
     let totalDialogs = 0;
@@ -349,12 +362,30 @@ export class ApplicationAuditor {
       await fs.writeFile(path.join(outDir, "audit-report.md"), this.generateMarkdownReport(report), "utf-8");
 
       if (totalDecompiledFunctions > 0) {
+        // Exported symbols can be demangled C++ names (`Ns::Cls::method<int>`): the raw name
+        // is not a valid Windows file name, so artifacts get slugged, collision-safe names
+        const usedNames = new Set<string>();
+        const artifactFileName = (fnName: string): string => {
+          const base =
+            // eslint-disable-next-line no-control-regex
+            fnName.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
+              .replace(/^[\s.]+|[\s.]+$/g, "")
+              .slice(0, 120) || "function";
+          let name = `${base}.c`;
+          let n = 2;
+          while (usedNames.has(name.toLowerCase())) {
+            name = `${base}-${n}.c`;
+            n++;
+          }
+          usedNames.add(name.toLowerCase());
+          return name;
+        };
         const decBaseDir = path.join(outDir, "decompiled");
         if (primary?.decompiledFunctions) {
           const exeDecDir = path.join(decBaseDir, primary.name);
           await fs.mkdir(exeDecDir, { recursive: true });
           for (const [fnName, code] of Object.entries(primary.decompiledFunctions)) {
-            await fs.writeFile(path.join(exeDecDir, `${fnName}.c`), code, "utf-8");
+            await fs.writeFile(path.join(exeDecDir, artifactFileName(fnName)), code, "utf-8");
           }
         }
         for (const dll of siblingDlls) {
@@ -362,7 +393,7 @@ export class ApplicationAuditor {
             const dllDecDir = path.join(decBaseDir, path.basename(dll.name, path.extname(dll.name)));
             await fs.mkdir(dllDecDir, { recursive: true });
             for (const [fnName, code] of Object.entries(dll.decompiledFunctions)) {
-              await fs.writeFile(path.join(dllDecDir, `${fnName}.c`), code, "utf-8");
+              await fs.writeFile(path.join(dllDecDir, artifactFileName(fnName)), code, "utf-8");
             }
           }
         }
@@ -377,17 +408,29 @@ export class ApplicationAuditor {
     currentRel: string,
     outList: { fullPath: string; relPath: string; size: number }[],
     maxDepth: number,
-    currentDepth = 0
+    currentDepth = 0,
+    visitedReal: Set<string> = new Set()
   ): Promise<void> {
     if (currentDepth > maxDepth) return;
     const dir = path.join(baseDir, currentRel);
+    // Junction/symlink loop guard: track the real paths already descended into
+    const real = await fs.realpath(dir).catch(() => dir);
+    if (visitedReal.has(real.toLowerCase())) return;
+    visitedReal.add(real.toLowerCase());
     try {
       const entries = await fs.readdir(dir, { withFileTypes: true });
       for (const entry of entries) {
         const rel = currentRel ? path.join(currentRel, entry.name) : entry.name;
         const full = path.join(baseDir, rel);
-        if (entry.isDirectory()) {
-          await this.collectFiles(baseDir, rel, outList, maxDepth, currentDepth + 1);
+        if (entry.isDirectory() || entry.isSymbolicLink()) {
+          // A symlink/junction to a directory is followed (DLC or Steam-library junctions);
+          // a dangling or looping link is caught by the visited-set above
+          const target = await fs.stat(full).catch(() => null);
+          if (target?.isDirectory()) {
+            await this.collectFiles(baseDir, rel, outList, maxDepth, currentDepth + 1, visitedReal);
+          } else if (target?.isFile()) {
+            outList.push({ fullPath: full, relPath: rel, size: target.size });
+          }
         } else if (entry.isFile()) {
           try {
             const s = await fs.stat(full);
@@ -450,10 +493,12 @@ export class ApplicationAuditor {
       assertSafeOutputPath(outDir, decodeDir);
       try {
         await decodeApk({ apkPath: resolvedApk, outputDir: decodeDir });
-        decodedRoot = decodeDir;
 
+        // decodedRoot is only set once the manifest actually came out of the decode: a tool
+        // that exits 0 without writing must not be reported as "decoded"
         const xml = await fs.readFile(path.join(decodeDir, "AndroidManifest.xml"), "utf8");
         const info = parseApktoolManifest(xml);
+        decodedRoot = decodeDir;
         manifestSummary = {
           package: info.package,
           versionName: info.versionName,
@@ -545,7 +590,9 @@ export class ApplicationAuditor {
     const cliFlags: string[] = [];
     try {
       const strings = await DecompilerRegistry.extractStrings(fullPath, 4);
-      const flagRegex = /^-{1,2}[a-zA-Z0-9_-]{2,}/;
+      // $ anchors the match: fragments of binary noise like "-PV$" (ASCII mis-reads of
+      // UTF-16LE strings) must not become phantom CLI switches
+      const flagRegex = /^-{1,2}[a-zA-Z0-9_-]{2,}$/;
       for (const s of strings) {
         if (flagRegex.test(s) && !cliFlags.includes(s) && s.length < 40) {
           cliFlags.push(s);
@@ -561,7 +608,9 @@ export class ApplicationAuditor {
     const importedDllsSet = new Set<string>();
     try {
       const symbolsResult = await DecompilerRegistry.dumpSymbols(fullPath);
-      importedFunctionCount = symbolsResult.totalCount;
+      // Count imports only: totalCount mixes in exports/data/functions (user32.dll reported
+      // 2168 "imported functions" of which 1050 were its own exports)
+      importedFunctionCount = symbolsResult.symbols.filter((s) => s.kind === "import").length;
       for (const s of symbolsResult.symbols) {
         if (s.section) importedDllsSet.add(s.section);
       }
@@ -850,13 +899,15 @@ export class ApplicationAuditor {
     }
 
     if (report.summary.totalDecompiledFunctions > 0) {
+      // Four-backtick fences: decompiled code can itself contain ``` sequences, which would
+      // otherwise close the block early and inject forged report sections
       lines.push("## Decompiled C Pseudocode (Phase 4b)");
       if (report.primaryExecutable?.decompiledFunctions) {
         for (const [fnName, code] of Object.entries(report.primaryExecutable.decompiledFunctions)) {
           lines.push(`### \`${report.primaryExecutable.name}\` -> \`${fnName}\``);
-          lines.push("```c");
+          lines.push("````c");
           lines.push(code.slice(0, 1000) + (code.length > 1000 ? "\n// ... [truncated for preview]" : ""));
-          lines.push("```");
+          lines.push("````");
           lines.push("");
         }
       }
@@ -864,9 +915,9 @@ export class ApplicationAuditor {
         if (dll.decompiledFunctions && Object.keys(dll.decompiledFunctions).length > 0) {
           for (const [fnName, code] of Object.entries(dll.decompiledFunctions)) {
             lines.push(`### Plugin \`${dll.name}\` -> \`${fnName}\``);
-            lines.push("```c");
+            lines.push("````c");
             lines.push(code.slice(0, 1000) + (code.length > 1000 ? "\n// ... [truncated for preview]" : ""));
-            lines.push("```");
+            lines.push("````");
             lines.push("");
           }
         }

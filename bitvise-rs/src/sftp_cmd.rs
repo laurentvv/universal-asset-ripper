@@ -333,32 +333,58 @@ impl SftpShell {
             .open(&remote_path)
             .await
             .map_err(|e| anyhow!("opening remote {remote_path}: {e}"))?;
-        let mut local_file = tokio::fs::File::create(&target)
-            .await
-            .with_context(|| format!("creating {}", target.display()))?;
 
-        let mut progress = Progress::new(md.len());
-        progress.set_enabled(self.show_progress);
-        let mut buf = vec![0u8; CHUNK];
-        loop {
-            let n = remote_file
-                .read(&mut buf)
+        // Stage into <target>.part and rename on success: an interrupted
+        // transfer must not leave a truncated file that looks complete.
+        let staging = staging_path(&target);
+        let written = async {
+            let mut local_file = tokio::fs::File::create(&staging)
                 .await
-                .map_err(|e| anyhow!("reading remote {remote_path}: {e}"))?;
-            if n == 0 {
-                break;
+                .with_context(|| format!("creating {}", staging.display()))?;
+            let mut progress = Progress::new(md.len());
+            progress.set_enabled(self.show_progress);
+            let mut buf = vec![0u8; CHUNK];
+            loop {
+                let n = remote_file
+                    .read(&mut buf)
+                    .await
+                    .map_err(|e| anyhow!("reading remote {remote_path}: {e}"))?;
+                if n == 0 {
+                    break;
+                }
+                local_file
+                    .write_all(&buf[..n])
+                    .await
+                    .with_context(|| format!("writing {}", staging.display()))?;
+                progress.advance(n as u64);
             }
-            local_file
-                .write_all(&buf[..n])
+            remote_file
+                .shutdown()
                 .await
-                .with_context(|| format!("writing {}", target.display()))?;
-            progress.advance(n as u64);
+                .map_err(|e| anyhow!("closing remote {remote_path}: {e}"))?;
+            // Every byte must have reached the OS before the rename exposes
+            // the file under its final name.
+            local_file
+                .flush()
+                .await
+                .with_context(|| format!("flushing {}", staging.display()))?;
+            progress.finish();
+            Ok::<_, anyhow::Error>(())
         }
-        remote_file
-            .shutdown()
-            .await
-            .map_err(|e| anyhow!("closing remote {remote_path}: {e}"))?;
-        progress.finish();
+        .await;
+
+        match written {
+            Ok(()) => {
+                if let Err(e) = tokio::fs::rename(&staging, &target).await {
+                    let _ = tokio::fs::remove_file(&staging).await;
+                    return Err(e).with_context(|| format!("finalizing {}", target.display()));
+                }
+            }
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&staging).await;
+                return Err(e);
+            }
+        }
         Ok(())
     }
 
@@ -447,6 +473,21 @@ fn arg<'a>(args: &[&'a str], i: usize, usage: &str) -> Result<&'a str> {
     args.get(i)
         .copied()
         .with_context(|| format!("usage: {usage}"))
+}
+
+/// `<path>.part` staging path: transfers write here and rename on success so
+/// an interrupted transfer never leaves a truncated file that looks complete.
+pub fn staging_path(p: &Path) -> PathBuf {
+    let mut os = p.as_os_str().to_os_string();
+    os.push(".part");
+    PathBuf::from(os)
+}
+
+/// True if a server-supplied file name is unsafe to join onto a local
+/// directory: backslashes, drive-letter colons or `..` components would
+/// escape the target directory on Windows (arbitrary local write).
+pub fn unsafe_local_name(name: &str) -> bool {
+    name.contains('\\') || name.contains(':') || name.split('/').any(|c| c == "..")
 }
 
 fn basename(path: &str) -> &str {

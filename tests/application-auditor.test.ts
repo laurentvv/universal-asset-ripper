@@ -2,11 +2,13 @@ import { describe, it, expect } from "vitest";
 import * as path from "node:path";
 import { ApplicationAuditor } from "../src/pipeline/application-auditor.js";
 
-describe("ApplicationAuditor Pipeline", { timeout: 15000 }, () => {
+describe("ApplicationAuditor Pipeline", { timeout: 30_000 }, () => {
   it("audits a directory and returns an exhaustive application report", async () => {
-    // Audit the current repository root as a test directory
+    // Audit the current repository root as a test directory. decompile:false: these
+    // assertions cover the report shape, not Phase 4b (a real Ghidra headless run would
+    // take ~20s per binary on a machine that has Ghidra installed).
     const repoRoot = path.resolve(".");
-    const report = await ApplicationAuditor.auditDirectory(repoRoot, { maxDepth: 2 });
+    const report = await ApplicationAuditor.auditDirectory(repoRoot, { maxDepth: 2, decompile: false });
 
     expect(report.targetDirectory).toBe(repoRoot);
     expect(report.totalFiles).toBeGreaterThan(0);
@@ -21,7 +23,7 @@ describe("ApplicationAuditor Pipeline", { timeout: 15000 }, () => {
 
   it("generates markdown report content", async () => {
     const repoRoot = path.resolve(".");
-    const report = await ApplicationAuditor.auditDirectory(repoRoot, { maxDepth: 1 });
+    const report = await ApplicationAuditor.auditDirectory(repoRoot, { maxDepth: 1, decompile: false });
     const md = ApplicationAuditor.generateMarkdownReport(report);
 
     expect(md).toContain("# Reverse Engineering Audit Report:");

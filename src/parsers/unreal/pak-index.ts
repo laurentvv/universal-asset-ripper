@@ -583,26 +583,32 @@ export async function extractPakEntry(
   }
 
   const fh = await fs.open(pakPath, "r");
+  // Write to a temp sibling and rename on success: a failed extraction (truncated pak, wrong
+  // key, corrupt block) must not leave a partial file at the destination that later passes
+  // would mistake for a good one.
+  const tempPath = `${destPath}.tmp`;
   try {
     await fs.mkdir(path.dirname(destPath), { recursive: true });
 
     if (entry.compression === null) {
       if (!entry.encrypted) {
-        await copyRangeToFile(fh, entry.dataOffset, entry.uncompressedSize, destPath);
+        await copyRangeToFile(fh, entry.dataOffset, entry.uncompressedSize, tempPath);
+        await fs.rename(tempPath, destPath);
         return;
       }
-      const out = await fs.open(destPath, "w");
+      const out = await fs.open(tempPath, "w");
       try {
         await writeStoredEncrypted(fh, entry, key!, out);
       } finally {
         await out.close();
       }
+      await fs.rename(tempPath, destPath);
       return;
     }
 
     const blocks = entry.blocks.length > 0 ? entry.blocks : [{ start: entry.dataOffset, end: entry.dataOffset + entry.compressedSize }];
     const gzip = entry.compression.toLowerCase() === "gzip";
-    const out = await fs.open(destPath, "w");
+    const out = await fs.open(tempPath, "w");
     let total = 0;
     try {
       for (const block of blocks) {
@@ -628,6 +634,10 @@ export async function extractPakEntry(
     if (total !== entry.uncompressedSize) {
       throw new PakIndexError("corrupt", `Decompressed size ${total} does not match the expected ${entry.uncompressedSize}.`);
     }
+    await fs.rename(tempPath, destPath);
+  } catch (err) {
+    await fs.rm(tempPath, { force: true }).catch(() => {});
+    throw err;
   } finally {
     await fh.close();
   }
@@ -793,6 +803,11 @@ export async function createPakKeyVerifier(pakPath: string): Promise<PakKeyVerif
   }
 
   const headLen = Math.min(Number(info.indexSize), 1024) & ~(AES_BLOCK - 1);
+  if (headLen < AES_BLOCK) {
+    // An index too small to hold even one AES block gives no mount-point bytes to sanity check:
+    // fall back to the full (slow but honest) validation instead of a wrong "rejected" verdict.
+    return (key) => validatePakKey(pakPath, key);
+  }
   const fh = await fs.open(pakPath, "r");
   let head: Buffer;
   try {

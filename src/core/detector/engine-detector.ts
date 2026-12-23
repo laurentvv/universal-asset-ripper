@@ -356,6 +356,57 @@ export class EngineDetector {
   }
 
   /**
+   * Markers inside a Unity "<Game>_Data" folder. Unity's own serialized files (globalgamemanagers,
+   * data.unity3d, level*, resources.assets) corroborate the otherwise generic folder name.
+   */
+  private static async scanUnityDataDir(dataDir: string): Promise<{
+    score: number;
+    corroborated: boolean;
+    isMono: boolean;
+    isIL2CPP: boolean;
+    markers: string[];
+  }> {
+    const result = { score: 0, corroborated: false, isMono: false, isIL2CPP: false, markers: [] as string[] };
+    try {
+      for (const df of await fs.readdir(dataDir)) {
+        const dfLower = df.toLowerCase();
+        if (dfLower === "globalgamemanagers") {
+          result.score += 20;
+          result.corroborated = true;
+          result.markers.push("globalgamemanagers");
+        }
+        // Archive-layout builds ship a single UnityFS bundle instead of the loose serialized files
+        if (dfLower === "data.unity3d") {
+          result.score += 30;
+          result.corroborated = true;
+          result.markers.push("data.unity3d");
+        }
+        if (dfLower === "resources.assets" || /^level\d+$/.test(dfLower)) {
+          result.score += 10;
+          result.corroborated = true;
+          result.markers.push(dfLower);
+        }
+        if (dfLower === "managed") {
+          result.score += 15;
+          result.isMono = true;
+          result.markers.push("Mono Managed folder");
+        }
+        if (dfLower === "il2cpp_data") {
+          result.score += 25;
+          result.isIL2CPP = true;
+          result.markers.push("il2cpp_data directory");
+        }
+        if (dfLower.endsWith(".assets")) {
+          result.score += 10;
+        }
+      }
+    } catch {
+      // Ignore read errors
+    }
+    return result;
+  }
+
+  /**
    * Detect engine by scanning a game root directory
    */
   static async detectDirectory(dirPath: string, maxDepth = 4): Promise<EngineDetectionResult> {
@@ -377,6 +428,20 @@ export class EngineDetector {
     let detectedVersion: string | undefined;
     let detectedContainer: string | undefined;
     let isEncrypted = false;
+
+    // The target may be the "<Game>_Data" folder itself (AssetRipper's usual input): its own
+    // listing carries the same markers as a sibling _Data folder
+    const targetIsUnityData = /_data$/i.test(path.basename(dirPath));
+    if (targetIsUnityData) {
+      unityScore += 10;
+      markersFound.push(`Unity Data Folder: ${path.basename(dirPath)}`);
+      const data = await this.scanUnityDataDir(dirPath);
+      unityScore += data.score;
+      unityCorroborated = data.corroborated;
+      isMono = data.isMono;
+      isIL2CPP = data.isIL2CPP;
+      markersFound.push(...data.markers);
+    }
 
     // Check direct entries
     for (const entry of entries) {
@@ -403,7 +468,7 @@ export class EngineDetector {
           isIL2CPP = true;
           markersFound.push("GameAssembly.dll (IL2CPP runtime)");
         }
-        if (lower === "data.unity3d") {
+        if (lower === "data.unity3d" && !targetIsUnityData) {
           unityScore += 30;
           unityCorroborated = true;
           markersFound.push("data.unity3d");
@@ -463,34 +528,12 @@ export class EngineDetector {
         if (lower.endsWith("_data")) {
           unityScore += 10;
           markersFound.push(`Unity Data Folder: ${entry.name}`);
-
-          // Look inside _Data folder
-          try {
-            const dataFiles = await fs.readdir(fullPath);
-            for (const df of dataFiles) {
-              const dfLower = df.toLowerCase();
-              if (dfLower === "globalgamemanagers") {
-                unityScore += 20;
-                unityCorroborated = true;
-                markersFound.push("globalgamemanagers");
-              }
-              if (dfLower === "managed") {
-                unityScore += 15;
-                isMono = true;
-                markersFound.push("Mono Managed folder");
-              }
-              if (dfLower === "il2cpp_data") {
-                unityScore += 25;
-                isIL2CPP = true;
-                markersFound.push("il2cpp_data directory");
-              }
-              if (dfLower.endsWith(".assets")) {
-                unityScore += 10;
-              }
-            }
-          } catch {
-            // Ignore read errors
-          }
+          const data = await this.scanUnityDataDir(fullPath);
+          unityScore += data.score;
+          unityCorroborated = unityCorroborated || data.corroborated;
+          isMono = isMono || data.isMono;
+          isIL2CPP = isIL2CPP || data.isIL2CPP;
+          markersFound.push(...data.markers);
         }
 
         if (lower === "monobleedingedge") {

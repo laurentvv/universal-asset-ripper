@@ -282,8 +282,20 @@ impl NetState {
     }
 
     async fn sftp_download(&mut self, remote_path: &str, local_dir: &str) {
+        // Only trust the final path component of the server-supplied name:
+        // SFTP names may legally contain '\', ':' or '..' which would escape
+        // the local directory when joined (arbitrary local write).
         let name = remote_path.rsplit('/').next().unwrap_or("download.bin");
+        if bvrs::sftp_cmd::unsafe_local_name(name) {
+            self.error(anyhow::anyhow!(
+                "refusing unsafe remote file name {name:?}"
+            ));
+            return;
+        }
         let local_path = PathBuf::from(local_dir).join(name);
+        // Stage into <path>.part and rename on success: an interrupted
+        // transfer must not leave a truncated file that looks complete.
+        let staging = bvrs::sftp_cmd::staging_path(&local_path);
 
         let progress = |done: u64, total: u64, finished: bool| GuiMsg::Transfer {
             label: format!("↓ {name}"),
@@ -298,7 +310,7 @@ impl NetState {
             let sftp = self.ensure_sftp().await?;
             let total = sftp.metadata(remote_path).await?.len();
             let mut remote_file = sftp.open(remote_path).await?;
-            let mut local_file = tokio::fs::File::create(&local_path).await?;
+            let mut local_file = tokio::fs::File::create(&staging).await?;
             let mut buf = vec![0u8; CHUNK];
             let mut done = 0u64;
             loop {
@@ -311,13 +323,27 @@ impl NetState {
                 push(&gui, &ctx, progress(done, total, false));
             }
             remote_file.shutdown().await?;
+            // All bytes must be in the OS before the rename exposes the file.
+            local_file.flush().await?;
             Ok::<_, anyhow::Error>(())
         }
         .await;
 
         match result {
-            Ok(()) => self.send(progress(1, 1, true)),
-            Err(e) => self.error(e),
+            Ok(()) => match tokio::fs::rename(&staging, &local_path).await {
+                Ok(()) => self.send(progress(1, 1, true)),
+                Err(e) => {
+                    let _ = tokio::fs::remove_file(&staging).await;
+                    self.error(
+                        anyhow::Error::new(e)
+                            .context(format!("finalizing {}", local_path.display())),
+                    );
+                }
+            },
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&staging).await;
+                self.error(e);
+            }
         }
     }
 

@@ -95,16 +95,15 @@ export async function decompileAssembly(
   await fs.mkdir(outputDir, { recursive: true });
   const args = [...(options.prefixArgs ?? []), "-p", "-o", outputDir, assemblyPath];
   await runTool(executable, args, { timeoutMs: options.timeoutMs });
-  const files = await listCsFiles(outputDir, 8);
+  const files = await listCsFiles(outputDir);
   return { outputDir, files };
 }
 
-async function listCsFiles(dir: string, maxFiles: number): Promise<string[]> {
+/** Every recovered .cs file — the count feeds the report, so it must not be capped. */
+async function listCsFiles(dir: string): Promise<string[]> {
   const out: string[] = [];
   async function walk(d: string): Promise<void> {
-    if (out.length >= maxFiles) return;
     for (const entry of await fs.readdir(d, { withFileTypes: true })) {
-      if (out.length >= maxFiles) return;
       const full = path.join(d, entry.name);
       if (entry.isDirectory()) await walk(full);
       else if (entry.name.endsWith(".cs")) out.push(full);

@@ -181,7 +181,8 @@ export async function listFilesRecursively(
         maxDepth,
         currentDepth + 1
       );
-      files.push(...subFiles);
+      // One by one: a spread of a huge subtree exceeds the call-stack argument limit
+      for (const sub of subFiles) files.push(sub);
     } else if (entry.isFile()) {
       files.push(fullPath);
     }
@@ -245,10 +246,10 @@ export function isRelativeTo(targetPath: string, destDir: string): boolean {
   const target = path.resolve(targetPath);
   const relative = path.relative(dest, target);
   return (
-    !relative.startsWith("..") &&
     !path.isAbsolute(relative) &&
     relative.length > 0 &&
-    target !== dest &&
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
     target.startsWith(dest + path.sep)
   );
 }

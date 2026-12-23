@@ -63,6 +63,8 @@ export interface FilteredCounts {
   lowEntropy: number;
   repeatedBlock: number;
   trivial: number;
+  /** 8-byte runs lifted from a known AES/S-box table (window overlapped the table itself) */
+  tableFragment: number;
 }
 
 export type HexRejectReason = keyof FilteredCounts;
@@ -81,7 +83,8 @@ const emptyFiltered = (): FilteredCounts => ({
   sequential: 0,
   lowEntropy: 0,
   repeatedBlock: 0,
-  trivial: 0
+  trivial: 0,
+  tableFragment: 0
 });
 
 export class BinaryScanner {
@@ -294,7 +297,6 @@ export class BinaryScanner {
    * candidates (a share nobody uses goes to the other kind), so neither kind hides the other.
    */
   private static selectShown(all: AesKeyCandidate[], maxShown: number): AesKeyCandidate[] {
-    all = all.filter((c) => !isAesTableFragment(c.keyHex));
     const verified = all.filter((c) => c.verified === true);
     const rest = all.filter((c) => c.verified !== true);
     const slots = Math.max(0, maxShown - verified.length);
@@ -389,9 +391,15 @@ export class BinaryScanner {
         sboxFound.push(...this.searchNearSBoxAt(win.subarray(0, bytesRead), winStart, site));
       }
 
-      // Merge: identical keys collapse into one candidate with an occurrence count
+      // Merge: identical keys collapse into one candidate with an occurrence count.
+      // Table fragments (a window that overlapped a known AES/S-box table) are dropped here,
+      // BEFORE any counting: candidateTotal must agree with what can actually be shown.
       const merged = new Map<string, AesKeyCandidate>();
       for (const hk of hexFound) {
+        if (isAesTableFragment(hk.keyHex)) {
+          filteredOut.tableFragment++;
+          continue;
+        }
         const rawBuf = Buffer.from(hk.keyHex.slice(2), "hex");
         const entropy = this.calculateEntropy(rawBuf);
         const id = `hex|${hk.keyHex}`;
@@ -410,6 +418,10 @@ export class BinaryScanner {
         }
       }
       for (const sk of sboxFound) {
+        if (isAesTableFragment(sk.keyHex)) {
+          filteredOut.tableFragment++;
+          continue;
+        }
         const id = `sbox|${sk.keyHex}`;
         const existing = merged.get(id);
         if (existing) {

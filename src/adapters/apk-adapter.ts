@@ -75,6 +75,18 @@ export class ApkAdapter extends BaseEngineAdapter {
       ]);
     }
 
+    if (options.dryRun) {
+      // Nothing lands in the output dir: the preview decodes into a temp dir that inspect() removes
+      const manifest = await this.inspect(targetPath);
+      return {
+        success: true,
+        extractedCount: manifest.totalFiles,
+        outputDir: options.outputDir,
+        durationMs: Date.now() - startTime,
+        errors: []
+      };
+    }
+
     const decoded = path.join(options.outputDir, "apktool-decoded");
     // Zip-slip guard: the decode root must stay strictly inside the requested output dir
     assertSafeOutputPath(options.outputDir, decoded);

@@ -1,4 +1,4 @@
-import { createHash, verify as cryptoVerify, X509Certificate } from "node:crypto";
+import { createHash, timingSafeEqual, verify as cryptoVerify, X509Certificate } from "node:crypto";
 
 /**
  * A PE file's Authenticode signature block: the certificate table (whose directory entry is a
@@ -96,10 +96,13 @@ const OID_NAMES: Record<string, string> = {
   "1.2.840.113549.1.9.5": "signingTime",
   "1.2.840.113549.1.9.6": "countersignature (timestamp)",
   "1.2.840.113549.1.1.1": "rsaEncryption",
+  "1.2.840.113549.1.1.4": "md5WithRSAEncryption",
   "1.2.840.113549.1.1.5": "sha1WithRSAEncryption",
+  "1.2.840.113549.1.1.10": "RSASSA-PSS",
   "1.2.840.113549.1.1.11": "sha256WithRSAEncryption",
   "1.2.840.113549.1.1.12": "sha384WithRSAEncryption",
   "1.2.840.113549.1.1.13": "sha512WithRSAEncryption",
+  "1.2.840.113549.2.5": "md5",
   "1.2.840.10045.2.1": "id-ecPublicKey",
   "1.2.840.10045.4.3.2": "ecdsa-with-SHA256",
   "1.2.840.10045.4.3.3": "ecdsa-with-SHA384",
@@ -314,6 +317,8 @@ interface SignerInfo {
 interface SignedData {
   contentType: string | null;
   econtent: Buffer | null;
+  /** The exact bytes the messageDigest attribute hashes (differs from econtent for the Authenticode shape). */
+  econtentDigestView: Buffer | null;
   certificates: Buffer[];
   signerInfos: SignerInfo[];
 }
@@ -334,6 +339,7 @@ function parseSignedData(cms: Buffer): SignedData | null {
   const encap = sd.find((n) => n.tag === 0x30);
   let contentType: string | null = null;
   let econtent: Buffer | null = null;
+  let econtentDigestView: Buffer | null = null;
   if (encap) {
     const kids = derChildren(cms, encap);
     contentType = kids[0] && kids[0]!.tag === 0x06 ? derOid(cms, kids[0]!) : null;
@@ -347,7 +353,12 @@ function parseSignedData(cms: Buffer): SignedData | null {
       // inside the [0] EXPLICIT — the value is the whole TLV, header included.
       if (inner && inner.tag === 0x04) econtent = cms.subarray(inner.start, inner.end);
       else if (inner && inner.tag === 0x30) econtent = cms.subarray(inner.tlvStart, inner.end);
+      // Measured on Windows signTool output (dism.exe/kernelbase.dll/shell32.dll): the
+      // messageDigest attribute hashes the SEQUENCE's content WITHOUT its DER header, while
+      // the econtent value itself keeps the header.
+      if (inner) econtentDigestView = cms.subarray(inner.start, inner.end);
     }
+    if (ec && ec.tag === 0x04) econtentDigestView = econtent;
   }
   const certificates: Buffer[] = [];
   for (const n of sd) {
@@ -413,7 +424,7 @@ function parseSignedData(cms: Buffer): SignedData | null {
       signerInfos.push(info);
     }
   }
-  return { contentType, econtent, certificates, signerInfos };
+  return { contentType, econtent, econtentDigestView, certificates, signerInfos };
 }
 
 /** The digest named inside SpcIndirectDataContent: (algorithm OID, value). */
@@ -435,6 +446,17 @@ function indirectDigest(econtent: Buffer): [string, Buffer] | null {
 // ---------------------------------------------------------------------------------------------
 // Signature report
 // ---------------------------------------------------------------------------------------------
+
+/** RSASSA-PSS: the parameters (hash, salt length) decide the verification, which this reader does not do. */
+const OID_RSA_PSS = "1.2.840.113549.1.1.10";
+
+/** The single OCTET STRING inside an attribute's SET OF values; null for any other shape. */
+function attributeOctetString(cms: Buffer, setValue: DerNode): Buffer | null {
+  if (setValue.tag !== 0x31) return null;
+  const values = derChildren(cms, setValue);
+  if (values.length !== 1 || values[0]!.tag !== 0x04) return null;
+  return cms.subarray(values[0]!.start, values[0]!.end);
+}
 
 /** The signature report of one PKCS#7 entry; `tableOk` gates the file-hash check. */
 function readSignature(data: Buffer, h: PeHeaderInfo, payload: Buffer, tableOk: boolean): AuthenticodeSignatureReport {
@@ -522,29 +544,41 @@ function readSignature(data: Buffer, h: PeHeaderInfo, payload: Buffer, tableOk: 
     }
   }
 
-  // The signature over the signed content, with the signer's embedded certificate.
+  // The signature over the signed content, with the signer's own embedded certificate (the
+  // certificates set is unsigned: its first entry is not necessarily the signer).
   if (first && sd.econtent) {
     const sigDigest = (first.signatureAlgorithm && SIG_DIGEST_BY_OID[first.signatureAlgorithm]) || (first.digestAlgorithm ? digestFromOid(first.digestAlgorithm) : null);
-    const cert = parsedCerts[0]!;
-    if (!sigDigest) {
+    const signerCert = first.serial ? parsedCerts.find((c) => c.serialNumber.toLowerCase() === first.serial) : undefined;
+    const cert = signerCert ?? parsedCerts[0];
+    if (first.signatureAlgorithm === OID_RSA_PSS) {
+      report.signatureNote = "RSASSA-PSS signatures aren't verified by this reader";
+    } else if (!sigDigest) {
       report.signatureNote = `signature algorithm ${namedOid(first.signatureAlgorithm ?? "?")} isn't one this reader verifies`;
     } else if (!first.signature) {
       report.signatureNote = "the block holds no signature value";
-    } else if (parsedCerts.length === 0) {
+    } else if (!cert) {
       report.signatureNote = "no embedded signer certificate to verify with";
     } else {
       const covered = first.signedAttrs ? first.signedAttrs.covered : sd.econtent;
       try {
         const ok = cryptoVerify(sigDigest, covered, cert.publicKey, first.signature);
         report.signatureCheck = ok ? "valid" : "invalid";
-        // The messageDigest authenticated attribute must match the econtent's hash.
+        // With signed attributes the signature covers the attributes, not the content: the
+        // signed file hash (inside the econtent) is bound to the signature only through the
+        // messageDigest attribute. Without this check the econtent could be rewritten freely.
         if (ok && first.signedAttrs) {
           const md = first.signedAttrs.attrs.find((a) => a.oid === OID_MESSAGE_DIGEST);
+          const statedMessageDigest = md ? attributeOctetString(payload, md.value) : null;
           const contentDigest = first.digestAlgorithm ? digestFromOid(first.digestAlgorithm) : null;
-          if (md && md.value.tag === 0x04 && contentDigest) {
-            const stated0 = sd.econtent.subarray(md.value.start, md.value.end);
-            const actual = createHash(contentDigest).update(sd.econtent).digest();
-            if (!actual.equals(stated0)) {
+          if (!md) {
+            report.signatureCheck = "invalid";
+            report.signatureNote = "the signed attributes carry no messageDigest: the signed content is not bound to the signature";
+          } else if (!statedMessageDigest || !contentDigest) {
+            report.signatureCheck = "unsupported";
+            report.signatureNote = "the messageDigest attribute could not be read, so the signed content is not verified";
+          } else {
+            const actual = createHash(contentDigest).update(sd.econtentDigestView ?? sd.econtent).digest();
+            if (actual.length !== statedMessageDigest.length || !timingSafeEqual(actual, statedMessageDigest)) {
               report.signatureCheck = "invalid";
               report.signatureNote = "the messageDigest attribute does not match the signed content";
             }

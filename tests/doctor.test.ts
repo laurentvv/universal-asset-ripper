@@ -4,9 +4,22 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { exec } from "node:child_process";
 import { promisify } from "node:util";
-import { runDoctor } from "../src/utils/doctor.js";
+import { runDoctor, probeVersion } from "../src/utils/doctor.js";
 
 const execAsync = promisify(exec);
+
+describe("probeVersion", () => {
+  it("returns the first line of the tool's version output", async () => {
+    expect(await probeVersion(process.execPath, ["--version"], 10_000)).toBe(`v${process.versions.node}`);
+  });
+
+  it("gives up on a tool that never answers instead of hanging the doctor", async () => {
+    const started = Date.now();
+    const version = await probeVersion(process.execPath, ["-e", "setInterval(() => {}, 1000)"], 500);
+    expect(version).toBeNull();
+    expect(Date.now() - started).toBeLessThan(8000);
+  });
+});
 
 describe("doctor", { timeout: 15000 }, () => {
   it("reports node and optional tools", async () => {

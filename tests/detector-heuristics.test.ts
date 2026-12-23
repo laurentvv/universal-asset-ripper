@@ -83,6 +83,54 @@ describe("Detector false-positive guards", () => {
     expect(result.engine).toBe("unity");
     expect(result.targetPath).toBe(exe);
   });
+
+  /** UnityFS bundle header as Unity writes it (archive-layout builds ship it as <Game>_Data/data.unity3d) */
+  function unityFsHeader(): Buffer {
+    return Buffer.concat([
+      Buffer.from("UnityFS\0"),
+      Buffer.from([0, 0, 0, 6]),
+      Buffer.from("5.x.x\0"),
+      Buffer.from("2017.4.40f1\0"),
+      Buffer.alloc(64)
+    ]);
+  }
+
+  it("recognises the archive layout: data.unity3d inside <Game>_Data corroborates Unity (folder and exe)", async () => {
+    const gameDir = path.join(tmpDir, "Hollow");
+    const dataDir = path.join(gameDir, "Hollow_Data");
+    await fs.mkdir(dataDir, { recursive: true });
+    const exe = path.join(gameDir, "Hollow.exe");
+    await fs.writeFile(exe, minimalPe());
+    await fs.writeFile(path.join(dataDir, "data.unity3d"), unityFsHeader());
+    await fs.writeFile(path.join(dataDir, "sharedassets0.assets"), Buffer.alloc(64));
+
+    // Used to fall through to the generic PE fallback: pe-software / 0.95
+    const folder = await EngineDetector.detect(gameDir);
+    expect(folder.engine).toBe("unity");
+    expect(folder.details.markersFound).toContain("data.unity3d");
+    expect((await EngineDetector.detect(exe)).engine).toBe("unity");
+  });
+
+  it("detects Unity when the target is the <Game>_Data folder itself", async () => {
+    const dataDir = path.join(tmpDir, "Game_Data");
+    await fs.mkdir(dataDir);
+    await fs.writeFile(path.join(dataDir, "globalgamemanagers"), "GGM");
+
+    // Used to answer unknown (only a sibling *_Data folder was looked into)
+    const result = await EngineDetector.detect(dataDir);
+    expect(result.engine).toBe("unity");
+    expect(result.targetPath).toBe(dataDir);
+  });
+
+  it("flags IL2CPP when the target is the <Game>_Data folder holding il2cpp_data", async () => {
+    const dataDir = path.join(tmpDir, "Il2cpp_Data");
+    await fs.mkdir(path.join(dataDir, "il2cpp_data"), { recursive: true });
+    await fs.writeFile(path.join(dataDir, "globalgamemanagers"), "GGM");
+
+    const result = await EngineDetector.detect(dataDir);
+    expect(result.engine).toBe("unity");
+    expect(result.details.isIL2CPP).toBe(true);
+  });
 });
 
 describe("UnityBundleParser", () => {
@@ -135,11 +183,40 @@ describe("UnityBundleParser", () => {
 
     const v22 = Buffer.alloc(128);
     v22.writeUInt32BE(22, 8);
-    v22.writeUInt32BE(40, 16);
-    v22.writeBigUInt64BE(128n, 20);
-    v22.writeBigUInt64BE(64n, 28);
+    // v22+: endian byte + 3 reserved zero bytes, then metadataSize u32, fileSize i64, dataOffset i64
+    v22.writeUInt32BE(40, 20);
+    v22.writeBigUInt64BE(128n, 24);
+    v22.writeBigUInt64BE(64n, 32);
     const p22 = path.join(tmpDir, "level2");
     await fs.writeFile(p22, v22);
     expect((await UnityBundleParser.readBundleInfo(p22))?.formatVersion).toBe(22);
+
+    // The same file with a non-zero reserved byte is not a SerializedFile
+    const bad22 = Buffer.from(v22);
+    bad22[19] = 1;
+    const p22bad = path.join(tmpDir, "level3");
+    await fs.writeFile(p22bad, bad22);
+    expect(await UnityBundleParser.readBundleInfo(p22bad)).toBeNull();
+  });
+
+  it("reads real Unity 2020.2+ serialized files (v22+ 64-bit header fields at 20/24/32)", async () => {
+    // Layout of UnityPy SerializedFile.read_header / AssetStudio SerializedFile.ReadHeader: every
+    // real globalgamemanagers / sharedassets / level file of Unity 2020.2+ was rejected before.
+    const size = 128;
+    const v22 = Buffer.alloc(size);
+    v22.writeUInt32BE(size, 4); // legacy u32 (kept by Unity)
+    v22.writeUInt32BE(22, 8);
+    v22.writeUInt32BE(64, 12);
+    v22[16] = 1; // endian byte
+    v22.writeUInt32BE(40, 20);
+    v22.writeBigUInt64BE(BigInt(size), 24);
+    v22.writeBigUInt64BE(64n, 32);
+    const p = path.join(tmpDir, "globalgamemanagers");
+    await fs.writeFile(p, v22);
+
+    const info = await UnityBundleParser.readBundleInfo(p);
+    expect(info?.signature).toBe("SerializedFile");
+    expect(info?.formatVersion).toBe(22);
+    expect((await EngineDetector.detect(p)).engine).toBe("unity");
   });
 });

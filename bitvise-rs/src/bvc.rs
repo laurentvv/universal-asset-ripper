@@ -18,10 +18,20 @@ pub struct BvcOpts {
     raw: BTreeMap<String, String>,
     /// Synthetic `[user@]host[:port]` from `-host=`/`-user=`/`-port=`.
     pub dest_override: Option<String>,
+    /// `-user=`/`-port=` when `-host=` is absent: there is no synthetic
+    /// destination, so the caller applies them onto the positional
+    /// destination instead of silently dropping them.
+    pub user_override: Option<String>,
+    pub port_override: Option<String>,
 }
 
 /// Options that carry secrets: never echoed back in error messages.
 const SECRET_OPTS: [&str; 4] = ["pw", "pwKbdi", "keypairPass", "proxyPass"];
+
+/// Native clap short flags that can legitimately be spelled `-x=value`
+/// (`-p=2222`, `-i=key`, `-k=known_hosts`): leave them for the native
+/// parser instead of capturing them as Bitvise options.
+const NATIVE_SHORTS: [&str; 3] = ["p", "i", "k"];
 
 /// Bitvise options bvrs understands and maps onto native behavior.
 const SUPPORTED: &[&str] = &[
@@ -54,6 +64,10 @@ pub fn extract(args: &[String]) -> Result<(Vec<String>, BvcOpts)> {
             // Bare flag in sftpc usage: `[[-ce] commands OR -cmd=...]`.
             opts.raw.insert("ce".to_owned(), "y".to_owned());
         } else if let Some((name, value)) = bitvise_option(arg) {
+            if NATIVE_SHORTS.contains(&name.as_str()) {
+                rest.push(arg.clone());
+                continue;
+            }
             if !SUPPORTED.contains(&name.as_str()) {
                 if SECRET_OPTS.contains(&name.as_str()) {
                     bail!("Bitvise option -{name}= is not supported by bvrs");
@@ -85,6 +99,12 @@ pub fn extract(args: &[String]) -> Result<(Vec<String>, BvcOpts)> {
             dest.push_str(&p);
         }
         opts.dest_override = Some(dest);
+    } else {
+        // Without -host= there is nothing to synthesize: keep -user=/-port=
+        // aside so the caller can apply them onto the positional destination
+        // (they used to be dropped silently).
+        opts.user_override = opts.raw.get("user").cloned();
+        opts.port_override = opts.raw.get("port").cloned();
     }
 
     Ok((rest, opts))
@@ -212,6 +232,24 @@ mod tests {
     fn synthesizes_dest_from_host_user_port() {
         let (_, opts) = extract(&args(&["-user=root", "-host=example.com", "-port=2222"])).unwrap();
         assert_eq!(opts.dest_override.as_deref(), Some("root@example.com:2222"));
+    }
+
+    #[test]
+    fn user_and_port_without_host_are_kept_as_overrides() {
+        // -user=/-port= without -host= must still reach the destination.
+        let (_, opts) = extract(&args(&["-user=bob", "-port=2222"])).unwrap();
+        assert!(opts.dest_override.is_none());
+        assert_eq!(opts.user_override.as_deref(), Some("bob"));
+        assert_eq!(opts.port_override.as_deref(), Some("2222"));
+    }
+
+    #[test]
+    fn native_short_spelled_with_equals_stays_native() {
+        // `-p=22`, `-i=key`, `-k=kh` are valid native clap syntax.
+        let (rest, opts) = extract(&args(&["-p=2222", "-i=key", "-k=kh"])).unwrap();
+        assert_eq!(rest, args(&["-p=2222", "-i=key", "-k=kh"]));
+        assert!(opts.dest_override.is_none());
+        assert_eq!(opts.get("p"), None);
     }
 
     #[test]

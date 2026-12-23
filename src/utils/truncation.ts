@@ -9,9 +9,12 @@ import type { EngineType } from "../types/index.js";
  * amount of data instead of padding or cutting bytes.
  */
 
-/** Strict prefix test: the bytes are shorter than the magic and match its leading bytes */
+/**
+ * Strict prefix test: the bytes are shorter than the magic and match its leading bytes.
+ * An empty input matches every magic and so is no evidence of any format: it never counts.
+ */
 export function endsInsideMagic(bytes: Buffer, magic: Buffer): boolean {
-  return bytes.length < magic.length && magic.subarray(0, bytes.length).equals(bytes);
+  return bytes.length > 0 && bytes.length < magic.length && magic.subarray(0, bytes.length).equals(bytes);
 }
 
 async function readFilePrefix(filePath: string, maxLength: number): Promise<Buffer> {
@@ -38,11 +41,15 @@ const GDPC_MAGIC = Buffer.from([0x47, 0x44, 0x50, 0x43]); // "GDPC"
 const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]); // "PK\003\004"
 const UNITYFS_MAGIC = Buffer.from([0x55, 0x6e, 0x69, 0x74, 0x79, 0x46, 0x53, 0x00]); // "UnityFS\0"
 
-/** Minimal PCK header the parser interprets fields from, per format version (pck-parser.ts cursor) */
+/**
+ * Full PCK header the parser needs before it can trust an index, per format version:
+ * the interpreted fields + the 16 reserved u32 + the file_count u32 (84/96/104 + 4).
+ * A file cut before this is truncated, never a "valid" PCK with an empty file list.
+ */
 export function godotPckHeaderBytes(formatVersion: number): number {
-  if (formatVersion >= 3) return 40;
-  if (formatVersion >= 2) return 32;
-  return 20;
+  if (formatVersion >= 3) return 108;
+  if (formatVersion >= 2) return 100;
+  return 88;
 }
 
 /**

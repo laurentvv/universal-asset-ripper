@@ -5,14 +5,53 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 
 const exec = promisify(execFile);
 
 const UPSTREAM_URL = "https://github.com/morluto/rea.git";
-const REPO_ROOT = process.cwd();
+// The repository root is derived from this script's location, never from process.cwd():
+// running `node <repo>/scripts/sync-rea.mjs` from another directory must not overlay and
+// purge a `rea/` folder that happens to sit in the caller's cwd (data loss).
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REA_DIR = path.join(REPO_ROOT, "rea");
 const ZCODE_SKILLS_DIR = path.join(REPO_ROOT, ".zcode", "skills");
 const AGENTS_SKILLS_DIR = path.join(REPO_ROOT, ".agents", "skills");
+
+/**
+ * Semver-aware descending comparison: 1.2.10 > 1.2.9 and a stable 1.2.3 ranks ABOVE its
+ * pre-releases (1.2.3-rc.1), which localeCompare's numeric mode gets backwards.
+ */
+function compareVersionsDesc(a, b) {
+  const parse = (v) => {
+    const [core, pre] = v.split("-");
+    const nums = core.split(".").map((n) => parseInt(n, 10) || 0);
+    return { nums, pre: pre ?? null };
+  };
+  const A = parse(a);
+  const B = parse(b);
+  for (let i = 0; i < 3; i++) {
+    if ((A.nums[i] ?? 0) !== (B.nums[i] ?? 0)) return (B.nums[i] ?? 0) - (A.nums[i] ?? 0);
+  }
+  // release > pre-release; among pre-releases, compare numerically by dot-separated parts
+  if (A.pre === null && B.pre !== null) return -1;
+  if (A.pre !== null && B.pre === null) return 1;
+  if (A.pre === B.pre) return 0;
+  const ap = A.pre.split(".");
+  const bp = B.pre.split(".");
+  for (let i = 0; i < Math.max(ap.length, bp.length); i++) {
+    const x = ap[i];
+    const y = bp[i];
+    if (x === undefined) return 1; // shorter pre-release sorts higher
+    if (y === undefined) return -1;
+    const xn = parseInt(x, 10);
+    const yn = parseInt(y, 10);
+    const bothNumeric = !Number.isNaN(xn) && !Number.isNaN(yn);
+    if (bothNumeric && xn !== yn) return yn - xn;
+    if (!bothNumeric) return String(y).localeCompare(String(x));
+  }
+  return 0;
+}
 
 function getLocalVersion() {
   const pkgPath = path.join(REA_DIR, "package.json");
@@ -38,7 +77,7 @@ async function getRemoteTags() {
       tags.push({ sha, tag: tagMatch, version: verMatch[1] });
     }
   }
-  tags.sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }));
+  tags.sort((a, b) => compareVersionsDesc(a.version, b.version));
   return tags;
 }
 
@@ -169,6 +208,15 @@ async function main() {
   const requestedRef = refIndex >= 0 ? args[refIndex + 1] : null;
 
   console.log("==> REA Upstream Sync Utility");
+
+  // Safety guard before any write: the vendored tree must exist where we are about to
+  // overlay and purge — this script deletes files inside REA_DIR.
+  if (!fsSync.existsSync(path.join(REA_DIR, "package.json"))) {
+    console.error(`\n[ERROR] No vendored rea/ tree found at ${REA_DIR} (rea/package.json missing).`);
+    console.error("Refusing to run the sync: the purge step would delete into the wrong folder.");
+    process.exit(1);
+  }
+
   const localVer = getLocalVersion();
   console.log(`Local vendored REA version : ${localVer || "not installed"}`);
 
@@ -180,19 +228,23 @@ async function main() {
 
   const latestTag = tags[0];
   console.log(`Latest upstream release    : ${latestTag.version} (${latestTag.tag}, sha: ${latestTag.sha.slice(0, 7)})`);
-  printHeadDrift(latestTag, await getRemoteHead());
+  const headSha = await getRemoteHead();
+  printHeadDrift(latestTag, headSha);
 
   const targetTag = requestedRef ? requestedRef : latestTag.tag;
   const targetVer = requestedRef ? requestedRef.replace(/^rea-agents-/, "") : latestTag.version;
 
   if (checkOnly) {
+    const order = localVer && compareVersionsDesc(localVer, latestTag.version);
     if (localVer === latestTag.version) {
       console.log("\n[OK] Up-to-date: Local vendored REA matches the latest upstream release.");
+    } else if (order !== null && order < 0) {
+      // localVer ranks ABOVE the newest upstream tag: a downgrade suggestion would be a lie
+      console.log(`\n[OK] Local vendored REA (${localVer}) is newer than the latest upstream release (${latestTag.version}).`);
     } else {
       console.log(`\n[UPDATE AVAILABLE] A newer version is available: ${localVer} -> ${latestTag.version}`);
       console.log("Run 'npm run sync:rea' to perform the update.");
     }
-    printHeadDrift(latestTag, await getRemoteHead());
     return;
   }
 

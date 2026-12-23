@@ -22,6 +22,9 @@ export const GDPC_MAGIC = 0x43504447; // "GDPC" in Little Endian
 const PACK_DIR_ENCRYPTED = 1;
 const PACK_REL_FILEBASE = 2;
 const PCK_ENTRY_ENCRYPTED = 1;
+/** Godot PackFileFlags (file_access_pack.h): tombstones and delta patches of patch packs */
+const PCK_ENTRY_REMOVAL = 2;
+const PCK_ENTRY_DELTA = 4;
 const MAX_INDEX_READ = 256 * 1024 * 1024;
 const MAX_ENCRYPTED_BLOCK = 1024 * 1024 * 1024;
 
@@ -140,13 +143,14 @@ export class GodotPckParser {
 
   /**
    * Parse the directory entries of a PCK from an index buffer (starting at file_count).
-   * Returns truncated=true when the buffer ended before all entries were read.
+   * truncated=true when the buffer ended before all entries were read; malformed=true when
+   * an entry's path length is implausible (the rest of the directory cannot be trusted).
    */
   private static parseIndex(
     buf: Buffer,
     formatVersion: number,
     entryBase: bigint
-  ): { files: PckFileEntry[]; truncated: boolean } {
+  ): { files: PckFileEntry[]; truncated: boolean; malformed?: boolean } {
     const files: PckFileEntry[] = [];
     if (buf.length < 4) return { files, truncated: false };
 
@@ -157,7 +161,9 @@ export class GodotPckParser {
     for (let i = 0; i < fileCount; i++) {
       if (pos + 4 > buf.length) return { files, truncated: true };
       const pathLen = buf.readUInt32LE(pos);
-      if (pathLen > 4096 || pathLen === 0) break; // Safeguard against malformed index
+      if (pathLen > 4096 || pathLen === 0) {
+        return { files, truncated: true, malformed: true }; // Safeguard against a malformed index
+      }
       if (pos + 4 + pathLen + metaSize > buf.length) return { files, truncated: true };
       pos += 4;
 
@@ -266,9 +272,21 @@ export class GodotPckParser {
           await fileHandle.read(indexBuf, 0, readLen, indexStart);
           const parsed = this.parseIndex(indexBuf, formatVersion, entryBase);
           files = parsed.files;
-          if (!parsed.truncated || readLen >= avail || readLen >= MAX_INDEX_READ) break;
+          if (parsed.malformed) {
+            directoryError = `the PCK directory holds an implausible entry (path length) after ${files.length} entries: the file list is incomplete`;
+            break;
+          }
+          if (!parsed.truncated || readLen >= avail || readLen >= MAX_INDEX_READ) {
+            // Ended inside a real index too big for the cap: say so instead of a silent partial list
+            if (parsed.truncated) {
+              directoryError = `the PCK directory needs more than the ${MAX_INDEX_READ}-byte read cap: the file list is incomplete`;
+            }
+            break;
+          }
           readLen = Math.min(avail, MAX_INDEX_READ, readLen * 4);
         }
+      } else {
+        directoryError = `the PCK directory offset (${indexStart}) lies beyond the end of the file (${fileSize}): the file list is empty`;
       }
 
       return {
@@ -315,7 +333,9 @@ export class GodotPckParser {
         metadata: {
           originalPath: file.path,
           md5: file.md5,
-          flags: file.flags
+          flags: file.flags,
+          ...((file.flags & PCK_ENTRY_REMOVAL) !== 0 ? { removal: true } : {}),
+          ...((file.flags & PCK_ENTRY_DELTA) !== 0 ? { delta: true } : {})
         }
       };
     });
@@ -392,6 +412,13 @@ export class GodotPckParser {
 
       for (const entry of targetList) {
         try {
+          // Godot 4.3+ patch packs: a removal tombstone means the path must NOT exist in the
+          // merged view (file_access_pack.cpp remove_path); a delta entry is a patch against
+          // the base pack, not the file content — writing it would fabricate a wrong file.
+          if (entry.flags & PCK_ENTRY_REMOVAL) continue;
+          if (entry.flags & PCK_ENTRY_DELTA) {
+            throw new Error("delta-encoded entry (PACK_FILE_DELTA): the data is a patch against the base pack, not the file content");
+          }
           const outFilePath = assertSafeOutputPath(outputDir, entry.path);
           await fs.mkdir(path.dirname(outFilePath), { recursive: true });
 

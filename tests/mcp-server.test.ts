@@ -99,6 +99,24 @@ describe("MCP tool calls", () => {
     expect(badOffset.isError).toBe(true);
   });
 
+  it("rejects out-of-range numeric arguments before doing any work", async () => {
+    // limit 0 used to return an empty page whose nextOffset equalled the offset: no progress ever
+    const zeroLimit = await callTool("ripper_inspect", { targetPath: realPck, limit: 0 });
+    expect(zeroLimit.isError).toBe(true);
+    expect(textOf(zeroLimit)).toContain("'limit'");
+
+    for (const count of [0, -5, 2.5, 5001, 1e9]) {
+      const bad = await callTool("ripper_disassemble", { binaryPath: realPck, count });
+      expect(bad.isError).toBe(true);
+      expect(textOf(bad)).toContain("'count'");
+    }
+    for (const maxDepth of [0, -1, 2.5, 11, 1e9]) {
+      const bad = await callTool("ripper_audit_directory", { targetDir: realPck, maxDepth });
+      expect(bad.isError).toBe(true);
+      expect(textOf(bad)).toContain("'maxDepth'");
+    }
+  });
+
   it("stops the inspect page on its byte budget and flags byteLimited", async () => {
     const previous = process.env.UAR_INSPECT_PAGE_BYTES;
     process.env.UAR_INSPECT_PAGE_BYTES = "4096"; // the enforced minimum

@@ -112,7 +112,10 @@ export class GodotAdapter extends BaseEngineAdapter {
     // Parse and filter assets
     for (const source of sources) {
       const manifest = await GodotPckParser.readManifest(source, { aesKey: options.aesKey });
-      if (!manifest) continue;
+      if (!manifest) {
+        errors.push({ file: source, error: "the Godot PCK header/index could not be parsed: no file was listed from this container" });
+        continue;
+      }
       if (manifest.directoryError) {
         errors.push({ file: source, error: manifest.directoryError });
         continue;

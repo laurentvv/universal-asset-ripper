@@ -432,7 +432,7 @@ export async function extractIoStoreChunk(
 
   const fh = await fs.open(ucasPath, "r");
   try {
-    let plain = Buffer.alloc(0);
+    const parts: Buffer[] = [];
     for (let i = first; i < first + count; i++) {
       const block = toc.blocks[i]!;
       const method = methodOf(toc, block.method);
@@ -441,9 +441,20 @@ export async function extractIoStoreChunk(
       if (part.length !== block.uncompressedSize) {
         throw new IoStoreError("corrupt", `Block ${i} decompressed to ${part.length} bytes, expected ${block.uncompressedSize}.`);
       }
-      plain = Buffer.concat([plain, part]);
+      parts.push(part);
     }
+    // One concat: per-block Buffer.concat re-copies the whole accumulated chunk every block
+    // (quadratic on a chunk spanning thousands of blocks).
+    const plain = Buffer.concat(parts);
     const intra = offset - first * blockSize;
+    // A TOC whose block table disagrees with the chunk's declared length would otherwise be
+    // written as a silently truncated file and counted as extracted.
+    if (plain.length - intra < length) {
+      throw new IoStoreError(
+        "corrupt",
+        `Chunk ${chunk} declares ${length} bytes but its blocks only cover ${Math.max(0, plain.length - intra)}: the TOC is inconsistent.`
+      );
+    }
     await fs.mkdir(path.dirname(destPath), { recursive: true });
     await fs.writeFile(destPath, plain.subarray(intra, intra + length));
   } finally {

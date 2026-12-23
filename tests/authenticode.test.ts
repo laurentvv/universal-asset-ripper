@@ -77,6 +77,16 @@ function opensslSignDetached(econtent: Buffer, keys: { certPem: string; keyPem: 
   return readFileSync(outFile);
 }
 
+function opensslSignDetachedWithAttrs(econtent: Buffer, keys: { certPem: string; keyPem: string }, dir: string): Buffer {
+  const inFile = path.join(dir, "econtent-attrs.bin");
+  const outFile = path.join(dir, "sig-attrs.p7");
+  writeFileSync(inFile, econtent);
+  // Default openssl behaviour: signedAttrs (contentType + signingTime + messageDigest). The
+  // signature then covers the attributes, and the econtent is bound only through messageDigest.
+  execFileSync("openssl", ["smime", "-sign", "-binary", "-nodetach", "-md", "sha256", "-outform", "DER", "-signer", keys.certPem, "-inkey", keys.keyPem, "-in", inFile, "-out", outFile]);
+  return readFileSync(outFile);
+}
+
 /** Real signed Windows binaries, most likely first. */
 const SIGNED_CANDIDATES = ["C:/Windows/System32/dism.exe", "C:/Windows/System32/wuauclt.exe", "C:/Windows/System32/kernelbase.dll", "C:/Windows/System32/shell32.dll"];
 
@@ -176,6 +186,52 @@ describe("Authenticode on a synthetic self-signed fixture", () => {
       await fs.rm(tmp, { recursive: true, force: true });
     }
   }, 60000);
+
+  it("verifies a signature carrying signed attributes (the real-world openssl/Windows shape)", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "authenticode-"));
+    try {
+      const keys = opensslSelfSigned(tmp);
+      const probe = peWithCertTable(winCert(Buffer.alloc(64)));
+      const hash = computeAuthenticodeHash(probe, "sha256");
+      const sig = opensslSignDetachedWithAttrs(buildSpcEcontent(hash), keys, tmp);
+      const summary = authenticodeSummary(readAuthenticodeTable(peWithCertTable(winCert(sig)))!);
+      expect(summary.signatureCheck).toBe("valid");
+      expect(summary.fileHash).toBe("matches");
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  it("rejects a tampered file whose attacker-patched econtent digest no longer matches messageDigest", async () => {
+    // Fail-open attack: with signedAttrs the signature does NOT cover the econtent, so an
+    // attacker can flip a file byte and patch only the digest inside the econtent (keeping the
+    // original signature and the original messageDigest attribute). The messageDigest
+    // cross-check is the only thing that catches it — it used to be dead code.
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "authenticode-"));
+    try {
+      const keys = opensslSelfSigned(tmp);
+      const probe = peWithCertTable(winCert(Buffer.alloc(64)));
+      const hashA = computeAuthenticodeHash(probe, "sha256");
+      const p7 = opensslSignDetachedWithAttrs(buildSpcEcontent(hashA), keys, tmp);
+
+      const tampered = Buffer.from(probe);
+      tampered[0x42] ^= 0xff;
+      const hashB = computeAuthenticodeHash(tampered, "sha256");
+      const first = p7.indexOf(hashA); // the econtent's SpcIndirectData digest (the attr holds hash(econtent), not hashA)
+      expect(first).toBeGreaterThan(0);
+      const patched = Buffer.from(p7);
+      hashB.copy(patched, first);
+
+      const evil = peWithCertTable(winCert(patched));
+      evil[0x42] ^= 0xff;
+      const summary = authenticodeSummary(readAuthenticodeTable(evil)!);
+      expect(summary.fileHash).toBe("matches"); // the patched econtent digest agrees with the file
+      expect(summary.signatureCheck).toBe("invalid"); // the signature no longer covers that digest
+      expect(summary.notes.join(" ")).toContain("messageDigest attribute does not match");
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
+  }, 60000);
 });
 
 describe("Authenticode structural robustness", () => {
@@ -231,7 +287,9 @@ describe("Authenticode audit wiring", () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "audit-sig-"));
     try {
       await fs.copyFile(exe, path.join(dir, "signed-app.exe"));
-      const report = await ApplicationAuditor.auditDirectory(dir, { maxDepth: 1 });
+      // decompile:false: this test checks signature reporting, not Phase 4b (a real Ghidra
+      // headless run on a multi-MB system binary would take minutes)
+      const report = await ApplicationAuditor.auditDirectory(dir, { maxDepth: 1, decompile: false });
       expect(report.executables).toHaveLength(1);
       expect(report.executables[0]!.signature).toBeDefined();
       expect(report.executables[0]!.signature!.signed).toBe(true);

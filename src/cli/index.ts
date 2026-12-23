@@ -1,4 +1,4 @@
-import { Command } from "commander";
+import { Command, InvalidArgumentError } from "commander";
 import chalk from "chalk";
 import ora from "ora";
 import * as fs from "node:fs/promises";
@@ -54,6 +54,17 @@ function parsePositiveInt(value: string): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+/** Commander option parser: an integer >= min, reported as a usage error on stderr otherwise */
+function integerOption(min: number) {
+  return (value: string): number => {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < min) {
+      throw new InvalidArgumentError(`expected an integer >= ${min}`);
+    }
+    return n;
+  };
+}
+
 program
   .name("ripper")
   .description("Universal Asset Ripper - Multi-engine game asset extractor & REA orchestrator")
@@ -62,7 +73,7 @@ program
 // Command: detect
 program
   .command("detect <target>")
-  .description("Detect the game engine (Unity, Unreal, Godot) and analyze binary/container signatures")
+  .description("Detect the game engine, framework or container (Unity, Unreal, Godot, Electron, Android APK, Windows PE software) and analyze binary/container signatures")
   .option("--json", "Print machine-readable JSON to stdout")
   .action(async (target: string, opts: { json?: boolean }) => {
     const spinner = startSpinner(`Analyzing target: ${chalk.cyan(target)}...`, opts.json);
@@ -237,6 +248,9 @@ program
           for (const err of result.errors.slice(0, 10)) {
             console.log(`   ${chalk.red("✖")} [${err.file}] ${err.error}`);
           }
+          if (result.errors.length > 10) {
+            console.log(chalk.dim(`   ... and ${result.errors.length - 10} more (use --json for the full list)`));
+          }
         }
       }
     } catch (err: unknown) {
@@ -308,11 +322,11 @@ program
       const dropped = Object.values(scan.filteredOut).reduce((a, b) => a + b, 0);
       if (dropped > 0) {
         console.log();
-        console.log(
-          chalk.dim(
-            `  Filtered out ${dropped} hex strings (longer hex runs ${scan.filteredOut.longerHexRun}, counting tables ${scan.filteredOut.sequential}, low entropy ${scan.filteredOut.lowEntropy}, repeated blocks ${scan.filteredOut.repeatedBlock}, trivial ${scan.filteredOut.trivial})`
-          )
-        );
+          console.log(
+            chalk.dim(
+              `  Filtered out ${dropped} hex strings (longer hex runs ${scan.filteredOut.longerHexRun}, counting tables ${scan.filteredOut.sequential}, low entropy ${scan.filteredOut.lowEntropy}, repeated blocks ${scan.filteredOut.repeatedBlock}, trivial ${scan.filteredOut.trivial}, table fragments ${scan.filteredOut.tableFragment})`
+            )
+          );
       }
 
       if (scan.il2cppMetadata) {
@@ -362,7 +376,7 @@ program
 // Command: doctor
 program
   .command("doctor")
-  .description("Check the environment: Node.js, repak, AssetRipper and rea")
+  .description("Check the environment: Node.js and the optional external tools (repak, AssetRipper, rea, decompilers, ilspycmd, apktool, droidasc)")
   .option("--json", "Output the report as JSON")
   .action(async (opts: { json?: boolean }) => {
     const report = await runDoctor();
@@ -381,7 +395,7 @@ program
 // Command: decompilers
 program
   .command("decompilers")
-  .description("List reverse engineering and decompiler engines (Ghidra, Cutter, Hopper, IDA, Binutils)")
+  .description("List reverse engineering and decompiler engines (Ghidra, Ghidra REST, Cutter, Hopper, IDA, Binutils, ILSpy, Rewind) and their readiness")
   .option("--json", "Print output as JSON")
   .action(async (opts: { json?: boolean }) => {
     const backends = await DecompilerRegistry.getAvailableBackends();
@@ -420,7 +434,7 @@ program
   .command("disasm <binary>")
   .description("Disassemble binary machine code (Ghidra, Cutter, Hopper, IDA, Binutils)")
   .option("-f, --function <name>", "Function name or address")
-  .option("-n, --count <number>", "Number of instructions", (v) => parseInt(v, 10), 50)
+  .option("-n, --count <number>", "Number of instructions", integerOption(1), 50)
   .option("--backend <backend>", "Decompiler backend (ghidra, cutter, hopper, ida, binutils, ilspy, auto)", "auto")
   .option("--att", "Use AT&T syntax (default is Intel)")
   .option("--json", "Print output as JSON")
@@ -466,7 +480,7 @@ program
 // Command: decompile
 program
   .command("decompile <binary>")
-  .description("Decompile binary code to C/pseudocode (Ghidra, Cutter, IDA)")
+  .description("Decompile binary code to C/pseudocode (Ghidra, Ghidra REST, Cutter, IDA, Rewind, ILSpy)")
   .option("-f, --function <name>", "Function name or address to decompile")
   .option("--backend <backend>", "Decompiler backend (ghidra, ghidra-rest, rewind, cutter, ida, ilspy, auto)", "auto")
   .option("-o, --output <file>", "Save decompiled C code to file")
@@ -547,7 +561,7 @@ program
   .alias("rea-dir")
   .description("Run automated end-to-end reverse engineering, asset discovery, PE resource extraction, and multi-binary audit on a directory")
   .option("-o, --output <dir>", "Directory where audit-report.json and audit-report.md will be saved")
-  .option("--max-depth <number>", "Maximum directory recursion depth", (v) => parseInt(v, 10), 4)
+  .option("--max-depth <number>", "Maximum directory recursion depth (0 = top level only)", integerOption(0), 4)
   .option("--no-decompile", "Skip automated C decompilation phase (enabled by default)")
   .option("--json", "Print output as JSON")
   .action(async (targetDir: string, opts: { output?: string; maxDepth: number; decompile?: boolean; json?: boolean }) => {
@@ -612,8 +626,12 @@ program
       console.log(`   ✔ ${chalk.bold("EntryPoint Disassembly:")} ${chalk.green(report.summary.totalDisassembledInstructions)} instructions (${report.decompilationBackend.toUpperCase()})`);
       if (report.summary.totalDecompiledFunctions > 0) {
         console.log(`   ✔ ${chalk.bold("Decompiled Functions:")}  ${chalk.green(report.summary.totalDecompiledFunctions)} functions exported to C`);
+      } else if (opts.decompile === false) {
+        console.log(`   - ${chalk.bold("Decompilation Engine:")}  ${chalk.dim("skipped (--no-decompile)")}`);
+      } else if (report.decompilationEngineAvailable) {
+        console.log(`   - ${chalk.bold("Decompilation Engine:")}  ${chalk.green(`Ready (${report.decompilationBackend.toUpperCase()})`)} — no function decompiled`);
       } else {
-        console.log(`   - ${chalk.bold("Decompilation Engine:")}  ${report.decompilationEngineAvailable ? chalk.green("Ready (Ghidra/Cutter)") : chalk.yellow("Standby (Pass --decompile or install Ghidra)")}`);
+        console.log(`   - ${chalk.bold("Decompilation Engine:")}  ${chalk.yellow("Not found (install Ghidra or Cutter)")}`);
       }
 
       if (report.primaryExecutable) {
