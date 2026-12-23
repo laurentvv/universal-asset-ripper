@@ -47,15 +47,14 @@ export class DecompilerRegistry {
       }
     }
 
-    // Auto resolution — ghidra-rest is never auto-selected: it only runs
-    // against an explicitly started GhidraMCP headless server (GHIDRA_MCP_URL).
+    // Auto resolution — only backends with a real decompilation driver are offered; ghidra-rest
+    // is never auto-selected: it only runs against an explicitly started GhidraMCP headless
+    // server (GHIDRA_MCP_URL). IDA/Hopper provide disassembly here: no driver routes to them.
     if (needDecompilation) {
       if (map.get("ghidra")?.found) return "ghidra";
       if (map.get("cutter")?.found) return "cutter";
-      if (map.get("ida")?.found) return "ida";
-      if (map.get("hopper")?.found) return "hopper";
       throw new Error(
-        "No C/C++ decompiler found. Please install Ghidra ('winget install NSA.Ghidra') or Cutter ('winget install Rizin.Cutter'). Binutils provides disassembly only. Managed .NET assemblies decompile with --backend ilspy; an already-running GhidraMCP headless server is reachable with --backend ghidra-rest."
+        "No C/C++ decompiler driver found. Install Ghidra ('winget install NSA.Ghidra') or Cutter/Rizin ('winget install Rizin.Cutter'). Binutils provides disassembly only. Managed .NET assemblies decompile with --backend ilspy; an already-running GhidraMCP headless server is reachable with --backend ghidra-rest; IL2CPP managed code with --backend rewind."
       );
     }
 
@@ -112,7 +111,11 @@ export class DecompilerRegistry {
     if (backend === "ghidra") {
       return GhidraBackend.decompile(binaryPath, options);
     }
-    throw new Error(`Decompilation driver for backend '${backend}' is being initialized.`);
+    // IDA/Hopper have no decompilation driver in this registry: announce it instead of a
+    // permanent "driver is being initialized" placeholder.
+    throw new Error(
+      `The '${backend}' backend provides disassembly and symbols only in this registry (no decompilation driver). Use ghidra, cutter, ghidra-rest, rewind or ilspy.`
+    );
   }
 
   public static async listFunctions(

@@ -63,7 +63,15 @@ fn normalize_fp(fp: &str) -> String {
 /// Connect to `dest` and authenticate (identities first, then password).
 pub async fn connect(opts: &AuthOpts, dest: &Destination) -> Result<Handle<ClientHandler>> {
     let port = dest.port.unwrap_or(22);
-    let config = Arc::new(client::Config::default());
+    // russh defaults leave inactivity_timeout/keepalive_interval at None, so
+    // a silently stalled server would hang exec/shell/SFTP forever after the
+    // (separately timed-out) handshake. Keep the session alive at 30 s
+    // intervals and drop it after 5 minutes of total silence.
+    let config = Arc::new(client::Config {
+        keepalive_interval: Some(Duration::from_secs(30)),
+        inactivity_timeout: Some(Duration::from_secs(300)),
+        ..Default::default()
+    });
     let handler = ClientHandler {
         policy: opts.host_key_policy,
         known_hosts: opts.known_hosts.clone(),

@@ -43,13 +43,25 @@ pub fn verify(
     let hostfield = host_field(host, port);
     let entries = load_entries(known_hosts);
 
-    for (hosts, keytype, blob) in &entries {
+    // Scan ALL entries for this host before concluding: known_hosts often
+    // holds several keys per host (ssh-keyscan emits one line per key type),
+    // and a match on any of them must accept. The first host-matching line
+    // that differs is only remembered for the error message.
+    let mut mismatch: Option<&Entry> = None;
+    for entry in &entries {
+        let (hosts, keytype, blob) = entry;
         if !hosts_field_matches(hosts, &hostfield, host, port) {
             continue;
         }
         if *keytype == expected.0 && *blob == expected.1 {
             return Verdict::Accept;
         }
+        if mismatch.is_none() {
+            mismatch = Some(entry);
+        }
+    }
+
+    if let Some((_, keytype, blob)) = mismatch {
         return Verdict::Reject(format!(
             "host key mismatch for {hostfield}: known_hosts has a different key \
              ({} {}…), server presents {} (fingerprint {}). \
@@ -225,5 +237,33 @@ mod tests {
             verify(HostKeyPolicy::Strict, &kh2, "h", 2222, &key),
             Verdict::Accept
         );
+    }
+
+    #[test]
+    fn multiple_entries_same_host() {
+        // known_hosts often holds several keys per host (ssh-keyscan emits
+        // one line per key type): a match on ANY line must accept, and a key
+        // absent from every line must still be a mismatch.
+        let dir = tempfile::tempdir().unwrap();
+        let kh = dir.path().join("known_hosts");
+        let first = sample_key();
+        let second = sample_key();
+        record(&kh, "h", 22, &first).unwrap();
+        record(&kh, "h", 22, &second).unwrap();
+
+        assert_eq!(
+            verify(HostKeyPolicy::Strict, &kh, "h", 22, &second),
+            Verdict::Accept,
+            "a match on a later line must accept despite an earlier differing line"
+        );
+        assert_eq!(
+            verify(HostKeyPolicy::Strict, &kh, "h", 22, &first),
+            Verdict::Accept
+        );
+        let third = sample_key();
+        assert!(matches!(
+            verify(HostKeyPolicy::Strict, &kh, "h", 22, &third),
+            Verdict::Reject(_)
+        ));
     }
 }

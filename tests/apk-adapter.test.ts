@@ -195,6 +195,21 @@ describe("APK detection, apktool bridge and audit", () => {
       expect(result.success).toBe(false);
       expect(result.errors[0].error).toContain("categories/filter are not supported");
     });
+
+    it("honours dryRun: the output dir stays untouched (the preview decodes into a temp dir)", async () => {
+      const apk = await writeFixture(path.join(tmpDir, "game.apk"));
+      const exeName = process.platform === "win32" ? "apktool.exe" : "apktool";
+      await fs.writeFile(path.join(tmpDir, exeName), "x");
+      process.env.APKTOOL_PATH = path.join(tmpDir, exeName);
+
+      const out = path.join(tmpDir, "out");
+      const result = await new ApkAdapter().extract(apk, { outputDir: out, dryRun: true });
+      expect(result.success).toBe(true);
+      expect(result.extractedCount).toBeGreaterThan(0);
+      // Nothing written where the real extraction would write
+      await expect(fs.access(out)).rejects.toThrow();
+      await expect(fs.access(path.join(out, "apktool-decoded"))).rejects.toThrow();
+    });
   });
 
   describe("ApplicationAuditor.auditApk", () => {
@@ -232,7 +247,7 @@ describe("APK detection, apktool bridge and audit", () => {
       expect(report.recommendations.join(" ")).toContain("scoop install apktool");
     });
 
-    it("auditTarget routes APK files to the Android audit and directories to the PE pipeline", async () => {
+    it("auditTarget routes APK files to the Android audit and directories to the PE pipeline", { timeout: 30_000 }, async () => {
       const apk = await writeFixture(path.join(tmpDir, "game.apk"));
       const exeName = process.platform === "win32" ? "apktool.exe" : "apktool";
       const exe = path.join(tmpDir, exeName);
@@ -242,7 +257,9 @@ describe("APK detection, apktool bridge and audit", () => {
       const apkReport = await ApplicationAuditor.auditTarget(apk);
       expect(apkReport.engine).toBe("android");
 
-      const dirReport = await ApplicationAuditor.auditTarget(tmpDir);
+      // decompile:false: this test checks routing, not Phase 4b (a real Ghidra decompile run
+      // would take ~20s per binary when Ghidra is installed on the machine)
+      const dirReport = await ApplicationAuditor.auditTarget(tmpDir, { decompile: false });
       expect(dirReport.android).toBeUndefined();
     });
   });

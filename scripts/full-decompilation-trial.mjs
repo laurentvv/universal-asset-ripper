@@ -5,15 +5,23 @@ import { ApplicationAuditor } from "../dist/pipeline/application-auditor.js";
 import { DecompilerRegistry } from "../dist/decompiler/decompiler-registry.js";
 import chalk from "chalk";
 
-const TARGET_DIR = "C:\\Program Files\\Notepad++";
-const OUTPUT_DIR = "D:\\notepadpp_decompiled";
+// One-off trial script: every machine-specific path comes from the environment so the script
+// fails with a clear message on any other machine instead of pretending to work.
+const TARGET_DIR = process.env.TRIAL_TARGET_DIR;
+const OUTPUT_DIR = process.env.TRIAL_OUTPUT_DIR;
+const RIZIN_EXE = process.env.TRIAL_RIZIN_EXE;
+const SLEIGH_HOME = process.env.TRIAL_SLEIGH_HOME;
 
-const RIZIN_EXE = "D:\\tools\\rizin-win-installer-clang_cl-64\\bin\\rizin.exe";
-const SLEIGH_HOME = "D:\\tools\\Cutter\\Cutter-v2.5.0-Windows-x86_64\\lib\\rizin\\plugins\\rz_ghidra_sleigh";
+for (const [name, value] of [["TRIAL_TARGET_DIR", TARGET_DIR], ["TRIAL_OUTPUT_DIR", OUTPUT_DIR], ["TRIAL_RIZIN_EXE", RIZIN_EXE]]) {
+  if (!value) {
+    console.error(`[ERROR] Set ${name} before running this trial script.`);
+    process.exit(1);
+  }
+}
 
 const ENV = {
   ...process.env,
-  SLEIGHHOME: SLEIGH_HOME
+  ...(SLEIGH_HOME ? { SLEIGHHOME: SLEIGH_HOME } : {})
 };
 
 function decompileFunctionWithRizin(binaryPath, funcTarget) {
@@ -23,14 +31,20 @@ function decompileFunctionWithRizin(binaryPath, funcTarget) {
     { env: ENV, encoding: "utf-8", timeout: 45000 }
   );
 
-  const raw = res.stdout || res.stderr || "// No code produced";
-  return raw
+  // A failed spawn (ENOENT, timeout kill) used to fall through to a placeholder that was
+  // written as if it were decompiled C
+  if (res.error) return { error: `rizin failed to run: ${res.error.message}` };
+  if (res.status !== 0) return { error: `rizin exited with code ${res.status}` };
+
+  const raw = res.stdout || "";
+  const clean = raw
     // eslint-disable-next-line no-control-regex
     .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, "")
     .split(/\r?\n/)
     .filter((l) => !l.startsWith("ERROR: Cannot peek memory"))
     .join("\n")
     .trim();
+  return clean.length > 0 ? { code: clean } : { error: "rizin produced no decompiled output" };
 }
 
 function decompileBatchWithRizin(binaryPath, funcTargets) {
@@ -75,6 +89,7 @@ function decompileBatchWithRizin(binaryPath, funcTargets) {
 }
 
 async function main() {
+  const failedUnits = [];
   console.log(chalk.bold.magenta("══════════════════════════════════════════════════════════"));
   console.log(chalk.bold.magenta("  Universal Asset Ripper — Full Decompilation Suite"));
   console.log(chalk.bold.magenta("══════════════════════════════════════════════════════════"));
@@ -184,7 +199,13 @@ async function main() {
       let code = batchResults[fn];
       if (!code || code.length < 15) {
         // Retry single function
-        code = decompileFunctionWithRizin(target.fullPath, fn);
+        const attempt = decompileFunctionWithRizin(target.fullPath, fn);
+        if (attempt.error) {
+          console.log(`   ✖ FAILED: ${chalk.white(fn)} — ${chalk.dim(attempt.error)}`);
+          failedUnits.push({ module: target.name, functionName: fn, error: attempt.error });
+          continue;
+        }
+        code = attempt.code;
       }
 
       const cleanFnName = fn.replace(/^sym\.[^.]+\.dll_/, "").replace(/^fcn\./, "func_");
@@ -208,6 +229,14 @@ async function main() {
       .join("\n\n");
     await fs.writeFile(path.join(modDir, "combined_decompiled.c"), combinedC, "utf-8");
 
+    console.log();
+  }
+
+  if (failedUnits.length > 0) {
+    console.log(chalk.yellow(`   ${failedUnits.length} function(s) could not be decompiled:`));
+    for (const f of failedUnits) {
+      console.log(chalk.yellow(`     - ${f.module}!${f.functionName}: ${f.error}`));
+    }
     console.log();
   }
 

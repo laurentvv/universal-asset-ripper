@@ -154,6 +154,21 @@ describe("pak index reader", () => {
     await expect(fs.access(path.join(tmpDir, "evil.txt"))).rejects.toThrow();
   });
 
+  it("leaves no partial file at the destination when an entry fails mid-extraction", async () => {
+    const pak = await writePak([{ path: "Content/short.bin", data: Buffer.from("real data") }], { version: 8 });
+    const index = await readPakIndex(pak);
+    // Corrupt the entry in memory: declared size far beyond the pak file
+    const entry = index.entries[0]!;
+    const lies = { ...entry, uncompressedSize: 100_000 };
+    const out = path.join(tmpDir, "out");
+    const res = await extractPakEntries(pak, [lies], out);
+    expect(res.extracted).toHaveLength(0);
+    expect(res.errors).toHaveLength(1);
+    // The temp file must be gone and no truncated short.bin may remain for later passes
+    await expect(fs.access(path.join(out, "Content", "short.bin"))).rejects.toThrow();
+    await expect(fs.access(path.join(out, "Content", "short.bin.tmp"))).rejects.toThrow();
+  });
+
   it("rejects non-pak files and truncated indexes", async () => {
     const junk = path.join(tmpDir, "junk.pak");
     await fs.writeFile(junk, "pak");

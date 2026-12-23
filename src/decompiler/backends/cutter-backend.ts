@@ -124,9 +124,15 @@ export class CutterBackend {
     }
 
     const target = options.functionOrAddress ?? "entry0";
+    // The target is spliced into a rizin command line: reject anything outside the charset of
+    // symbol names and addresses — rizin's `!` and `;` would otherwise chain OS commands
+    // (`!` is a shell escape in rizin).
+    if (!/^[A-Za-z0-9_.$:@+~-]+$/.test(target)) {
+      throw new Error(`Invalid function name or address: '${target}'`);
+    }
     const rzCommands = `aaa; s ${target}; pdg`;
 
-    const { stdout, stderr } = await runTool(
+    const { stdout } = await runTool(
       exePath,
       ["-q", "-e", "scr.color=0", "-c", rzCommands, binaryPath],
       {
@@ -143,11 +149,17 @@ export class CutterBackend {
       .join("\n")
       .trim();
 
+    // Empty output is a failure, never a successful "decompilation" (stderr is an error
+    // message, not C code).
+    if (cleanOutput.length === 0) {
+      throw new Error(`Cutter / Rizin produced no decompiled output for '${target}' (wrong function name?).`);
+    }
+
     return {
       binaryPath,
       backendUsed: "cutter",
       functionTarget: options.functionOrAddress,
-      code: cleanOutput || stderr.trim(),
+      code: cleanOutput,
       durationMs: Date.now() - startTime
     };
   }

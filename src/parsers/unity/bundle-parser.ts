@@ -48,8 +48,10 @@ export class UnityBundleParser {
         };
       }
 
-      // SerializedFile header is Big-Endian: metadataSize, fileSize, version, dataOffset (v9-21).
-      // v22+ zeroes those legacy fields and stores metadataSize(u32@16), fileSize(i64@20), dataOffset(i64@28).
+      // SerializedFile header is Big-Endian. v9-21: metadataSize, fileSize, version, dataOffset (u32 each).
+      // v22+ (Unity 2020.2+) keeps those legacy u32 fields, then the endian byte + 3 reserved zero bytes,
+      // then metadataSize(u32@20), fileSize(i64@24), dataOffset(i64@32), unknown(i64@40)
+      // (UnityPy SerializedFile.py / AssetStudio SerializedFile.cs, LargeFilesSupport).
       // The version range alone also matches PNG and other formats, so the stored size must equal the real one.
       const possibleVer = headerBuf.readUInt32BE(8);
       if (possibleVer >= 9 && possibleVer <= 21) {
@@ -60,10 +62,11 @@ export class UnityBundleParser {
           return this.serializedInfo(possibleVer, stat.size);
         }
       } else if (possibleVer >= 22 && possibleVer <= 30) {
-        const metadataSize = headerBuf.readUInt32BE(16);
-        const fileSize = headerBuf.readBigUInt64BE(20);
-        const dataOffset = headerBuf.readBigUInt64BE(28);
-        if (fileSize === BigInt(stat.size) && BigInt(metadataSize) <= fileSize && dataOffset <= fileSize) {
+        const metadataSize = headerBuf.readUInt32BE(20);
+        const fileSize = headerBuf.readBigUInt64BE(24);
+        const dataOffset = headerBuf.readBigUInt64BE(32);
+        const reservedIsZero = headerBuf[17] === 0 && headerBuf[18] === 0 && headerBuf[19] === 0;
+        if (reservedIsZero && fileSize === BigInt(stat.size) && BigInt(metadataSize) <= fileSize && dataOffset <= fileSize) {
           return this.serializedInfo(possibleVer, stat.size);
         }
       }

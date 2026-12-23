@@ -241,13 +241,18 @@ impl russh::server::Handler for TestSession {
         self.events.push(format!("exec_request({command})")).await;
         session.channel_success(channel)?;
         match command.as_str() {
+            // Canned commands mimic real OpenSSH message ordering: data, then
+            // CHANNEL_EOF (child closed stdout), then exit-status, then close.
+            // A client must keep reading past EOF to see the status.
             "echo hello" => {
                 session.data(channel, b"hello\n".to_vec())?;
+                session.eof(channel)?;
                 session.exit_status_request(channel, 0)?;
                 session.close(channel)?;
             }
             "fail 3" => {
                 session.extended_data(channel, 1, b"boom\n".to_vec())?;
+                session.eof(channel)?;
                 session.exit_status_request(channel, 3)?;
                 session.close(channel)?;
             }

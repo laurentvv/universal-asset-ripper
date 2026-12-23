@@ -1,3 +1,4 @@
+#nullable enable
 using ICSharpCode.BamlDecompiler;
 using ICSharpCode.Decompiler;
 using ICSharpCode.Decompiler.Metadata;
@@ -34,6 +35,19 @@ Directory.CreateDirectory(xamlDir);
 
 var errors = new List<string>();
 int bamlCount = 0, xamlCount = 0;
+
+// Resource entry names come from the audited (untrusted) assembly: contain every write
+// inside the target folder — .NET's Path.Combine adopts a rooted second argument wholesale
+// and "../" segments escape (same Zip-Slip class the TypeScript parsers guard against).
+static string? SafePathInside(string rootDir, string entryName)
+{
+    var rel = entryName.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+    var full = Path.GetFullPath(Path.Combine(rootDir, rel));
+    var root = Path.GetFullPath(rootDir);
+    return full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+        ? full
+        : null;
+}
 
 using (var pe = new PEReader(File.OpenRead(assemblyPath)))
 {
@@ -76,7 +90,12 @@ using (var pe = new PEReader(File.OpenRead(assemblyPath)))
             if (entry.Value is not byte[] data) continue;
 
             bamlCount++;
-            var bamlFile = Path.Combine(bamlDir, name.Replace('/', Path.DirectorySeparatorChar));
+            var bamlFile = SafePathInside(bamlDir, name);
+            if (bamlFile is null)
+            {
+                errors.Add($"{name} :: resource path escapes the output folder — entry skipped");
+                continue;
+            }
             Directory.CreateDirectory(Path.GetDirectoryName(bamlFile)!);
             File.WriteAllBytes(bamlFile, data);
         }
@@ -94,6 +113,11 @@ if (bamlCount > 0)
     {
         var dest = Path.Combine(xamlDir, Path.GetRelativePath(bamlDir, baml));
         dest = Path.ChangeExtension(dest, ".xaml");
+        if (SafePathInside(xamlDir, Path.GetRelativePath(xamlDir, dest)) is null)
+        {
+            errors.Add($"{Path.GetRelativePath(bamlDir, baml)} :: resolved XAML path escapes the output folder — entry skipped");
+            continue;
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         try
         {

@@ -69,22 +69,26 @@ function optionalBoolean(args: ToolArgs, key: string): boolean | undefined {
   return value;
 }
 
-function optionalLimit(args: ToolArgs): number {
-  const value = args?.limit;
-  if (value === undefined || value === null) return DEFAULT_INSPECT_LIMIT;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-    throw new Error("Invalid argument 'limit': expected a non-negative integer.");
+/**
+ * Read an optional integer argument bounded to [min, max] (the declared inputSchema is not
+ * enforced by the server itself). `fallback` is returned when the argument is absent.
+ */
+function optionalInteger(args: ToolArgs, key: string, fallback: number | undefined, min: number, max: number): number | undefined {
+  const value = args?.[key];
+  if (value === undefined || value === null) return fallback;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`Invalid argument '${key}': expected an integer between ${min} and ${max}.`);
   }
   return value;
 }
 
+function optionalLimit(args: ToolArgs): number {
+  // 0 would return an empty page whose nextOffset equals the requested offset: never any progress
+  return optionalInteger(args, "limit", DEFAULT_INSPECT_LIMIT, 1, Number.MAX_SAFE_INTEGER)!;
+}
+
 function optionalOffset(args: ToolArgs): number {
-  const value = args?.offset;
-  if (value === undefined || value === null) return 0;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-    throw new Error("Invalid argument 'offset': expected a non-negative integer.");
-  }
-  return value;
+  return optionalInteger(args, "offset", 0, 0, Number.MAX_SAFE_INTEGER)!;
 }
 
 function inspectPageBytes(): number {
@@ -255,7 +259,7 @@ export async function callTool(name: string, args: ToolArgs) {
       await assertAllowed("binaryPath", binaryPath);
       const functionOrAddress = optionalString(args, "functionOrAddress");
       const backend = optionalString(args, "backend") as DecompilerBackendType | undefined;
-      const count = typeof args?.count === "number" ? args.count : undefined;
+      const count = optionalInteger(args, "count", undefined, 1, 5000);
       const syntax = (args?.syntax === "att" ? "att" : "intel") as "intel" | "att";
       const result = await DecompilerRegistry.disassemble(binaryPath, {
         functionOrAddress,
@@ -291,7 +295,7 @@ export async function callTool(name: string, args: ToolArgs) {
       await assertAllowed("targetDir", targetDir);
       const outputDir = optionalString(args, "outputDir");
       if (outputDir) await assertAllowed("outputDir", outputDir);
-      const maxDepth = typeof args?.maxDepth === "number" ? args.maxDepth : undefined;
+      const maxDepth = optionalInteger(args, "maxDepth", undefined, 1, 10);
       const decompile = typeof args?.decompile === "boolean" ? args.decompile : true;
       const result = await ApplicationAuditor.auditTarget(targetDir, {
         outputDir,
@@ -358,7 +362,7 @@ export function createMcpServer(): Server {
               },
               limit: {
                 type: "integer",
-                minimum: 0,
+                minimum: 1,
                 description: "Maximum number of assets per page (default 200). The page also respects a byte budget, so it may stop earlier; use coverage.nextOffset to continue. Totals always cover every asset."
               },
               offset: {

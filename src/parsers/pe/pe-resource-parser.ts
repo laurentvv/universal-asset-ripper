@@ -123,8 +123,9 @@ export class PeResourceParser {
     const magic = Buffer.alloc(4);
     for (const r of rcdata.slice(0, 256)) {
       if (r.size < 4) continue;
-      await fileHandle.read(magic, 0, 4, r.offset);
-      if (magic.readUInt32LE(0) === 0x30465054) return true;
+      // A short read must not leave the PREVIOUS entry's bytes in the buffer
+      const { bytesRead } = await fileHandle.read(magic, 0, 4, r.offset);
+      if (bytesRead === 4 && magic.readUInt32LE(0) === 0x30465054) return true;
     }
     return false;
   }
@@ -293,7 +294,7 @@ export class PeResourceParser {
       return {
         arch,
         isDotNet,
-        subsystem: peBuf.readUInt16LE(24 + (isPE32Plus ? 68 : 68)),
+        subsystem: peBuf.readUInt16LE(24 + 68), // data-element offset: identical for PE32 and PE32+
         sections,
         resources,
         framework,

@@ -39,7 +39,10 @@ pub async fn run(handle: &mut Handle<ClientHandler>, argv: &[String]) -> Result<
             ChannelMsg::ExitStatus { exit_status: code } => {
                 exit_status = Some(code);
             }
-            ChannelMsg::Eof | ChannelMsg::Close => break,
+            // Eof can precede the exit-status message (OpenSSH sends it when
+            // the child closes stdout, before reaping); only Close ends the
+            // channel, otherwise the exit status would be lost.
+            ChannelMsg::Close => break,
             _ => {}
         }
     }

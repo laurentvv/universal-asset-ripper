@@ -175,7 +175,14 @@ impl App {
                 GuiMsg::TermOut(text) => {
                     self.term.push_str(&text);
                     if self.term.len() > TERM_MAX {
-                        let cut = self.term.len() - TERM_MAX;
+                        // len - TERM_MAX is a raw byte offset that can land
+                        // inside a multi-byte UTF-8 char (slicing would
+                        // panic); walk back to a char boundary — at most 3
+                        // bytes for a 4-byte sequence.
+                        let mut cut = self.term.len() - TERM_MAX;
+                        while !self.term.is_char_boundary(cut) {
+                            cut -= 1;
+                        }
                         let boundary = self.term[cut..]
                             .find('\n')
                             .map(|i| cut + i + 1)

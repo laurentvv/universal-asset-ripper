@@ -14,7 +14,7 @@ export class HopperBackend {
     }
 
     try {
-      const { stdout } = await runTool("where", ["hopper"]);
+      const { stdout } = await runTool("where", ["hopper"], { timeoutMs: 1500 });
       const lines = stdout.split(/\r?\n/).filter((l) => l.trim().length > 0);
       if (lines.length > 0) return lines[0];
     } catch {
@@ -47,7 +47,7 @@ export class HopperBackend {
       executablePath: exePath ?? undefined,
       capabilities: {
         disassembly: true,
-        decompilation: true,
+        decompilation: false, // no decompilation driver in this registry: disassembly/symbols only
         controlFlowGraph: true,
         symbols: true,
         strings: true,

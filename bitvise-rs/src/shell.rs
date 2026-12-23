@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use russh::client::Handle;
 use russh::{Channel, ChannelMsg, Disconnect};
@@ -96,6 +96,9 @@ where
     let mut stdin_open = true;
     let mut esc_pending = false;
     let mut at_line_start = true;
+    // True when the `~.` escape (a deliberate local disconnect) ended the
+    // session, as opposed to the remote closing it without a status.
+    let mut local_quit = false;
     let mut resize_tick = tokio::time::interval(Duration::from_millis(500));
     resize_tick.tick().await; // first tick fires immediately
     let mut last_size = crossterm::terminal::size().ok();
@@ -131,6 +134,7 @@ where
                                 .map_err(|e| anyhow::anyhow!("sending input: {e}"))?;
                         }
                         if quit {
+                            local_quit = true;
                             channel.eof().await.ok();
                             channel.close().await.ok();
                             break;
@@ -158,7 +162,10 @@ where
                     Some(ChannelMsg::ExitStatus { exit_status: code }) => {
                         exit_status = Some(code);
                     }
-                    Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
+                    // Eof may precede the exit-status message (OpenSSH sends
+                    // it when the child closes stdout); only Close/the channel
+                    // dropping ends the session, otherwise the status is lost.
+                    Some(ChannelMsg::Close) | None => break,
                     _ => {}
                 }
             }
@@ -176,7 +183,16 @@ where
         }
     }
 
-    Ok(exit_status.unwrap_or(0))
+    // The `~.` escape is a deliberate local disconnect: success without a
+    // remote status. Otherwise a missing status means the remote result is
+    // unknown — fail rather than swallow it as exit code 0.
+    if let Some(code) = exit_status {
+        Ok(code)
+    } else if local_quit {
+        Ok(0)
+    } else {
+        bail!("remote session closed without reporting an exit status")
+    }
 }
 
 /// Best-effort disconnect before dropping a shell session.

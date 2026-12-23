@@ -134,6 +134,25 @@ impl Cli {
         }
         let mut dest = Destination::parse(&dest_str)
             .with_context(|| format!("cannot parse destination {dest_str:?}"))?;
+        // -user=/-port= without -host=: Bitvise applies them regardless of
+        // how the host was spelled, so put them onto the positional
+        // destination unless it already carries an explicit user@/port.
+        if bvc.dest_override.is_none() {
+            if let Some(u) = &bvc.user_override
+                && !dest_str.contains('@')
+            {
+                dest.user = u.clone();
+            }
+            if dest.port.is_none()
+                && let Some(p) = &bvc.port_override
+            {
+                let port = p.parse::<u16>().with_context(|| format!("invalid -port={p}"))?;
+                if port == 0 {
+                    bail!("port 0 is not valid (-port={p})");
+                }
+                dest.port = Some(port);
+            }
+        }
         if dest.port.is_none() {
             dest.port = self.port;
         }

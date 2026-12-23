@@ -368,6 +368,29 @@ async fn bitvise_host_user_port_pw_options() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn bitvise_user_port_without_host_applies_to_positional() {
+    // -user=/-port= with a positional destination (no -host=): they used to
+    // be dropped silently (wrong port/user); they must now apply.
+    let (server, dir) = setup().await;
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bvrs"));
+    cmd.arg("--host-key")
+        .arg("accept-any")
+        .arg("--known-hosts")
+        .arg(dir.path().join("kh"))
+        .arg("-user=test")
+        .arg(format!("-port={}", server.addr.port()))
+        .arg("-pw=secret")
+        .args(["exec", "127.0.0.1", "echo", "hello"]);
+    let out = cmd.output().await.expect("running bvrs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
+    assert_eq!(stdout, "hello\n");
+    // The server must have seen the overridden user, not the local one.
+    assert!(server.events.wait_for("auth_password(test)=accept", 5000).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn bitvise_host_key_pin() {
     let (server, dir) = setup().await;
 

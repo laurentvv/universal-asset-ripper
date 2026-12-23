@@ -124,7 +124,7 @@ export interface BinaryScanResult {
   candidatesShown: number;
   candidateCounts: { hexString: number; sbox: number };
   /** Hex strings discarded as probable false positives, by reason */
-  filteredOut: { longerHexRun: number; sequential: number; lowEntropy: number; repeatedBlock: number; trivial: number };
+  filteredOut: { longerHexRun: number; sequential: number; lowEntropy: number; repeatedBlock: number; trivial: number; tableFragment: number };
   scannedBytes: number;
   /** true when a safety cap stopped collecting candidates early */
   candidateCapReached?: boolean;

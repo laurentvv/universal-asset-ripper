@@ -17,7 +17,7 @@ export class IdaBackend {
     const exes = ["idat64", "ida64", "idat", "ida"];
     for (const exe of exes) {
       try {
-        const { stdout } = await runTool("where", [exe]);
+        const { stdout } = await runTool("where", [exe], { timeoutMs: 1500 });
         const lines = stdout.split(/\r?\n/).filter((l) => l.trim().length > 0);
         if (lines.length > 0) return lines[0];
       } catch {
@@ -55,7 +55,7 @@ export class IdaBackend {
       executablePath: exePath ?? undefined,
       capabilities: {
         disassembly: true,
-        decompilation: true,
+        decompilation: false, // no decompilation driver in this registry: disassembly/symbols only
         controlFlowGraph: true,
         symbols: true,
         strings: true,

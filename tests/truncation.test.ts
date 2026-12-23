@@ -15,10 +15,11 @@ describe("endsInsideMagic", () => {
   it("matches strict prefixes shorter than the magic", () => {
     expect(endsInsideMagic(Buffer.from([1]), magic)).toBe(true);
     expect(endsInsideMagic(Buffer.from([1, 2, 3]), magic)).toBe(true);
-    expect(endsInsideMagic(Buffer.from([]), magic)).toBe(true);
   });
 
-  it("rejects full-length, mismatching and overflowing inputs", () => {
+  it("rejects empty, full-length, mismatching and overflowing inputs", () => {
+    // An empty file is a prefix of every magic: claiming a format for it would be a guess
+    expect(endsInsideMagic(Buffer.from([]), magic)).toBe(false);
     expect(endsInsideMagic(Buffer.from([1, 2, 3, 4]), magic)).toBe(false);
     expect(endsInsideMagic(Buffer.from([9, 9]), magic)).toBe(false);
     expect(endsInsideMagic(Buffer.from([1, 2, 3, 4, 5]), magic)).toBe(false);
@@ -60,7 +61,7 @@ describe("truncated format detection", () => {
     expect(res.details.notes?.join(" ")).toContain("ends before its format version field");
   });
 
-  it("reports a v3 PCK whose header is cut between the magic and the needed 40 bytes", async () => {
+  it("reports a v3 PCK whose header is cut between the magic and the full index header", async () => {
     const header = Buffer.alloc(30);
     header.writeUInt32LE(0x43504447, 0); // GDPC
     header.writeUInt32LE(3, 4); // format version
@@ -68,8 +69,9 @@ describe("truncated format detection", () => {
     const res = await EngineDetector.detect(p);
     expect(res.engine).toBe("godot");
     expect(res.details.truncated).toBe(true);
-    expect(res.details.notes?.join(" ")).toContain("format v3 header needs 40 bytes");
-    expect(res.details.notes?.join(" ")).toContain("available 30 / required 40 bytes");
+    // The parser only trusts a complete header (fields + 16 reserved u32 + file_count = 108)
+    expect(res.details.notes?.join(" ")).toContain("format v3 header needs 108 bytes");
+    expect(res.details.notes?.join(" ")).toContain("available 30 / required 108 bytes");
   });
 
   it.each([
@@ -102,6 +104,17 @@ describe("truncated format detection", () => {
     expect(res.details.truncated).toBe(true);
     expect(res.details.notes?.join(" ")).toContain("available 10 / required 12 bytes");
   });
+
+  it.each(["empty.pck", "empty.apk", "empty.bin", "empty.unity3d"])(
+    "keeps an empty file (%s) unknown: no bytes, no format evidence",
+    async (name) => {
+      const p = await write(name, Buffer.alloc(0));
+      const res = await EngineDetector.detect(p);
+      expect(res.engine).toBe("unknown");
+      expect(res.details.truncated).toBeUndefined();
+      expect(res.containerType).toBeUndefined();
+    }
+  );
 
   it("keeps plain garbage small files unknown without a truncation claim", async () => {
     const p = await write("junk.bin", Buffer.from([9, 7, 3, 1, 5]));

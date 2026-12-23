@@ -22,7 +22,7 @@ const COMMON_BINUTILS_PATHS = [
 export class BinutilsBackend {
   public static async findExecutable(name: string): Promise<string | null> {
     try {
-      const { stdout } = await runTool("where", [name]);
+      const { stdout } = await runTool("where", [name], { timeoutMs: 1500 });
       const lines = stdout.split(/\r?\n/).filter((l) => l.trim().length > 0);
       if (lines.length > 0) return lines[0];
     } catch {
@@ -89,8 +89,21 @@ export class BinutilsBackend {
 
     args.push(binaryPath);
 
+    // Streamed line by line: `-d` on a large binary emits gigabytes, far beyond any maxBuffer.
+    // Hardened against the two failure modes of the previous version: stderr is drained into a
+    // bounded tail (a full stderr pipe would deadlock objdump) and a deadline kills the child.
     const child = spawn(objdump, args, { windowsHide: true });
     const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+    const stderrTail: string[] = [];
+    if (child.stderr) {
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderrTail.push(chunk.toString("utf8"));
+        if (stderrTail.length > 50) stderrTail.shift();
+      });
+    }
+
+    const timeoutMs = 120_000;
+    const timer = setTimeout(() => child.kill(), timeoutMs);
 
     const instructions: DisassembledInstruction[] = [];
     const rawLines: string[] = [];
@@ -101,16 +114,13 @@ export class BinutilsBackend {
     const lineRegex = /^\s*([0-9a-fA-F]+):\s+((?:[0-9a-fA-F]{2}\s+)+)\s+([a-zA-Z0-9_.]+)(?:\s+(.*))?$/;
     let targetFound = !options.functionOrAddress;
 
-    return new Promise((resolve, reject) => {
-      child.on("error", (err) => reject(err));
-
-      rl.on("line", (line) => {
+    try {
+      for await (const line of rl) {
         if (options.functionOrAddress && !targetFound) {
           if (line.includes(`<${options.functionOrAddress}>`) || line.includes(options.functionOrAddress)) {
             targetFound = true;
           }
         }
-
         if (targetFound) {
           const match = line.match(lineRegex);
           if (match) {
@@ -121,37 +131,45 @@ export class BinutilsBackend {
               mnemonic: match[3],
               operands: match[4]?.trim()
             });
-
-            if (instructions.length >= maxCount) {
-              rl.close();
-              child.kill();
-              resolve({
-                binaryPath,
-                backendUsed: "binutils",
-                target: options.functionOrAddress,
-                instructions,
-                rawText: rawLines.join("\n")
-              });
-            }
+            if (instructions.length >= maxCount) break; // enough: stop reading and kill below
           }
         }
-      });
+      }
+    } finally {
+      clearTimeout(timer);
+      if (!child.killed) child.kill();
+    }
 
-      child.on("close", () => {
-        resolve({
-          binaryPath,
-          backendUsed: "binutils",
-          target: options.functionOrAddress,
-          instructions,
-          rawText: rawLines.join("\n")
-        });
-      });
+    const exitCode: number | null = await new Promise((resolve) => {
+      child.on("close", (code) => resolve(code));
+      if (child.exitCode !== null) resolve(child.exitCode);
     });
+    if (instructions.length === 0 && exitCode !== 0 && exitCode !== null) {
+      throw new Error(
+        `objdump exited with code ${exitCode}${stderrTail.length > 0 ? `: ${stderrTail.join("").trim().slice(-400)}` : ""}`
+      );
+    }
+
+    return {
+      binaryPath,
+      backendUsed: "binutils",
+      target: options.functionOrAddress,
+      instructions,
+      rawText: rawLines.join("\n")
+    };
   }
 
   public static async dumpSymbols(binaryPath: string, filter?: string): Promise<SymbolDumpResult> {
     const nm = (await this.findExecutable("nm")) ?? "nm";
     const symbols: BinarySymbol[] = [];
+    const seen = new Set<string>();
+
+    const push = (s: BinarySymbol) => {
+      const key = `${s.kind}:${s.name}:${s.address}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      symbols.push(s);
+    };
 
     try {
       const { stdout } = await runTool(nm, ["-C", binaryPath]);
@@ -164,11 +182,12 @@ export class BinutilsBackend {
           if (filter && !name.toLowerCase().includes(filter.toLowerCase())) continue;
 
           let kind: BinarySymbol["kind"] = "unknown";
-          if (typeChar.toUpperCase() === "T") kind = "function";
-          else if (typeChar.toUpperCase() === "D" || typeChar.toUpperCase() === "B") kind = "data";
-          else if (typeChar.toUpperCase() === "U") kind = "import";
+          const t = typeChar.toUpperCase();
+          if (t === "T") kind = "function";
+          else if (t === "D" || t === "B" || t === "R") kind = "data";
+          else if (t === "U" || t === "I") kind = "import";
 
-          symbols.push({
+          push({
             name,
             address: `0x${addr}`,
             kind
@@ -179,11 +198,13 @@ export class BinutilsBackend {
       // ignore nm failure
     }
 
-    // If nm returns empty or fails (common for stripped PE binaries), parse import table with objdump -p
-    if (symbols.length === 0) {
+    // Parse the PE import/export tables with objdump -p as well: nm misses the IAT of PE
+    // binaries with a symbol table (its 'I' entries carry no DLL names) and fails entirely on
+    // stripped ones, so this is merged in every time rather than only when nm came back empty.
+    {
       const objdump = (await this.findExecutable("objdump")) ?? "objdump";
       try {
-        const { stdout } = await runTool(objdump, ["-p", binaryPath]);
+        const { stdout } = await runTool(objdump, ["-p", binaryPath], { timeoutMs: 120_000 });
         const lines = stdout.split(/\r?\n/);
         let currentDll = "";
         let inExportTable = false;
@@ -202,7 +223,7 @@ export class BinutilsBackend {
             if (expMatch) {
               const func = expMatch[1];
               if (!filter || func.toLowerCase().includes(filter.toLowerCase())) {
-                symbols.push({
+                push({
                   name: func,
                   address: "0x0",
                   kind: "export"
@@ -220,7 +241,7 @@ export class BinutilsBackend {
               const fullName = currentDll ? `${currentDll}!${func}` : func;
               if (filter && !fullName.toLowerCase().includes(filter.toLowerCase())) continue;
 
-              symbols.push({
+              push({
                 name: fullName,
                 address: `0x${addr}`,
                 kind: "import",
@@ -244,9 +265,22 @@ export class BinutilsBackend {
 
   public static async extractStrings(binaryPath: string, minLength = 4): Promise<string[]> {
     const stringsCmd = (await this.findExecutable("strings")) ?? "strings";
+    // Windows PE strings live both as ASCII and UTF-16LE: run both encodings and merge
+    const encodings: Array<[] | ["-e", "l"]> = [[], ["-e", "l"]];
+    const found = new Set<string>();
     try {
-      const { stdout } = await runTool(stringsCmd, ["-a", "-n", String(minLength), binaryPath]);
-      return stdout.split(/\r?\n/).filter((l) => l.trim().length >= minLength);
+      for (const extra of encodings) {
+        try {
+          const { stdout } = await runTool(stringsCmd, ["-a", "-n", String(minLength), ...extra, binaryPath], { timeoutMs: 120_000 });
+          for (const line of stdout.split(/\r?\n/)) {
+            const trimmed = line.trim();
+            if (trimmed.length >= minLength) found.add(trimmed);
+          }
+        } catch {
+          // an old strings without -e: keep the ASCII pass only
+        }
+      }
+      return [...found];
     } catch {
       return [];
     }

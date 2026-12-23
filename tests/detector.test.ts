@@ -56,12 +56,15 @@ describe("EngineDetector", () => {
     await fs.mkdir(godotDir, { recursive: true });
 
     const pckPath = path.join(godotDir, "game.pck");
-    const pckHeader = Buffer.alloc(32);
+    // Complete v1 header: fields (20) + 16 reserved u32 (64) + file_count (4) = 88 bytes.
+    // A shorter header is a cut file: the detector reports truncated Godot instead.
+    const pckHeader = Buffer.alloc(88);
     pckHeader.writeUInt32LE(GDPC_MAGIC, 0);
     pckHeader.writeUInt32LE(1, 4);
     pckHeader.writeUInt32LE(4, 8); // engine major 4
     pckHeader.writeUInt32LE(2, 12); // minor 2
     pckHeader.writeUInt32LE(0, 16); // patch 0
+    pckHeader.writeUInt32LE(0, 84); // file count
     await fs.writeFile(pckPath, pckHeader);
 
     const result = await EngineDetector.detect(godotDir);

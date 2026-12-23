@@ -279,4 +279,87 @@ describe("GodotPckParser formats and safety", () => {
     expect(cat.extractedCount).toBe(1);
     await expect(fs.access(path.join(outDir, "icon.png"))).rejects.toThrow();
   });
+
+  it("honours patch-pack semantics: removal tombstones are skipped, delta entries error out", async () => {
+    // Godot 4.3+ patch packs (file_access_pack.h): PACK_FILE_REMOVAL = 1 << 1, PACK_FILE_DELTA = 1 << 2
+    const headerLen = 96;
+    const entries = [
+      { name: "res://kept.txt", data: Buffer.from("kept"), flags: 0 },
+      { name: "res://removed.cfg", data: Buffer.alloc(0), flags: 2 },
+      { name: "res://patched.bin", data: Buffer.from("PATCHDATA"), flags: 4 }
+    ];
+    const pad = (n: number) => (4 - (n % 4)) % 4;
+    const indexLen =
+      4 + entries.reduce((n, e) => n + 4 + Buffer.byteLength(e.name) + pad(Buffer.byteLength(e.name)) + 36, 0);
+    const fileBase = 16 * Math.ceil((headerLen + indexLen) / 16);
+
+    const header = Buffer.alloc(headerLen);
+    header.writeUInt32LE(GDPC_MAGIC, 0);
+    header.writeUInt32LE(2, 4);
+    header.writeUInt32LE(4, 8);
+    header.writeUInt32LE(2, 20); // PACK_REL_FILEBASE
+    header.writeBigUInt64LE(BigInt(fileBase), 24);
+
+    const index: Buffer[] = [Buffer.alloc(4)];
+    index[0].writeUInt32LE(entries.length);
+    const blobs: Buffer[] = [];
+    let ofs = 0;
+    for (const e of entries) {
+      const nameBuf = Buffer.concat([Buffer.from(e.name), Buffer.alloc(pad(Buffer.byteLength(e.name)))]);
+      const len = Buffer.alloc(4);
+      len.writeUInt32LE(nameBuf.length);
+      const meta = Buffer.alloc(36);
+      meta.writeBigUInt64LE(BigInt(ofs), 0);
+      meta.writeBigUInt64LE(BigInt(e.data.length), 8);
+      meta.writeUInt32LE(e.flags, 32);
+      index.push(len, nameBuf, meta);
+      blobs.push(e.data);
+      ofs += e.data.length;
+    }
+    const indexBuf = Buffer.concat(index);
+    const p = path.join(tmpDir, "patch.pck");
+    await fs.writeFile(p, Buffer.concat([header, indexBuf, Buffer.alloc(fileBase - headerLen - indexBuf.length), ...blobs]));
+
+    const manifest = await GodotPckParser.readManifest(p);
+    expect(manifest).not.toBeNull();
+    expect(manifest!.files).toHaveLength(3);
+    const items = GodotPckParser.toAssetItems(manifest!.files);
+    expect(items.find((a) => a.path === "removed.cfg")?.metadata.removal).toBe(true);
+    expect(items.find((a) => a.path === "patched.bin")?.metadata.delta).toBe(true);
+
+    const outDir = path.join(tmpDir, "out");
+    const res = await GodotPckParser.extractFiles(p, outDir, manifest!.files);
+    // The tombstone yields no file and no error (the merged view must not contain the path);
+    // the delta patch is refused rather than written as a wrong file.
+    expect(res.extractedCount).toBe(1);
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0]!.file).toBe("res://patched.bin");
+    expect(res.errors[0]!.error).toContain("delta");
+    await expect(fs.access(path.join(outDir, "removed.cfg"))).rejects.toThrow();
+    expect(await fs.readFile(path.join(outDir, "kept.txt"), "utf8")).toBe("kept");
+  });
+
+  it("reports an incomplete directory honestly instead of a silent partial list", async () => {
+    // Build a valid 2-entry PCK, then corrupt the second entry's path length in the index
+    const good = buildPck(2, [{ name: "res://a.txt", data: Buffer.from("hello") }, { name: "res://b/c.gd", data: Buffer.from("world!") }]);
+    const p = path.join(tmpDir, "corrupt.pck");
+    await fs.writeFile(p, good);
+    // v2: header (96) then file_count (4) then entry 1: len (4) + "res://a.txt" padded to 12 + meta (36)
+    // — the path length of entry 2 sits right after.
+    const secondLenPos = 96 + 4 + 4 + 12 + 36;
+    expect(good.readUInt32LE(secondLenPos)).toBe(12);
+    const broken = Buffer.from(good);
+    broken.writeUInt32LE(60000, secondLenPos); // implausible path length
+    await fs.writeFile(p, broken);
+
+    const manifest = await GodotPckParser.readManifest(p);
+    expect(manifest).not.toBeNull();
+    expect(manifest!.files).toHaveLength(1);
+    expect(manifest!.directoryError).toContain("incomplete");
+
+    // Extraction surfaces the directory problem instead of reporting success
+    const res = await new GodotAdapter().extract(p, { outputDir: path.join(tmpDir, "out") });
+    expect(res.success).toBe(false);
+    expect(res.errors.some((e) => e.error.includes("incomplete"))).toBe(true);
+  });
 });
