@@ -250,6 +250,7 @@ export class GhidraBackend {
       await fs.writeFile(path.join(scriptsDir, "DecompileFunction.java"), DECOMPILE_SCRIPT, "utf-8");
 
       const target = options.functionOrAddress ?? "entry";
+      const analysisTimeoutMs = options.timeoutMs ?? 120_000;
       const args = [
         projDir,
         "uar",
@@ -257,7 +258,7 @@ export class GhidraBackend {
         binaryPath,
         "-overwrite",
         "-analysisTimeoutPerFile",
-        String(Math.ceil((options.timeoutMs ?? 120_000) / 1000)),
+        String(Math.ceil(analysisTimeoutMs / 1000)),
         "-scriptPath",
         scriptsDir,
         "-postScript",
@@ -268,7 +269,12 @@ export class GhidraBackend {
       ];
 
       try {
-        await runTool(headless, args, { timeoutMs: options.timeoutMs ?? 120_000, env });
+        // The process budget must exceed the analysis budget: JVM startup, import, save
+        // and script execution add tens of seconds on top of -analysisTimeoutPerFile.
+        // With both budgets equal, any binary that uses its full analysis window (e.g.
+        // 5-7 MB Qt DLLs at ~114 s) is killed right before the postScript writes its
+        // output, and every decompilation fails with "Ghidra decompilation failed".
+        await runTool(headless, args, { timeoutMs: analysisTimeoutMs + 90_000, env });
       } catch (err: unknown) {
         throw new Error(`Ghidra decompilation failed: ${err instanceof Error ? err.message : String(err)}`, {
           cause: err
