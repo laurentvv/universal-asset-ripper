@@ -7,7 +7,7 @@ edition = "2024"
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
 crossterm = "0.29.0"
-rpassword = "7.5.4"
+rpassword = "8.0.0"
 russh = { version = "0.66.2", default-features = false, features = ["ring", "flate2", "rsa"] }
 russh-sftp = "3.0.1"
 tokio = { version = "1.54.0", features = ["full"] }
