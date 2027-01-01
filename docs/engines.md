@@ -125,12 +125,25 @@ With the project's script encryption key (`--aes-key`, 64 hex), encrypted direct
 
 ### Native ripper support (`engine: android`)
 * `ripper detect` recognizes `.apk` / `.xapk` / `.apks` (zip magic required) as Android containers.
-* `ripper inspect` / `ripper extract` decode through **apktool** (`apktool d -s` by default, `smali: true` keeps sources):
-  binary `AndroidManifest.xml` (plain XML + summary: package, versions, SDK levels, permissions), `resources.arsc` → `res/`, raw `assets/`.
-* `ripper audit <file.apk>` routes to the Android audit: decoded manifest summary + decoded asset inventory in `audit-report.json/md` (`android` section), decoded tree kept under `apktool-decoded/`.
+* `ripper inspect` is dependency-free: the zip central directory is listed directly (duplicates
+  last-wins, upstream Apktool policy), the binary `AndroidManifest.xml` is parsed natively
+  (tolerant AXML reader ported from Apktool: UTF-8/UTF-16 string pools, lying offsets truncated,
+  CESU-8 fallback, resource-map `android:` resolution) — package, versions, SDK levels,
+  permissions, with degradations reported in `details.notes` instead of failing — and
+  `resources.arsc` is parsed natively as well (tolerant port of the Apktool `BinaryResourceParser`:
+  sparse/offset16 entry tables, compact/complex bag entries, full AAPT2-style config qualifiers,
+  feature-flagged chunks, forward-reference resolution). The table summary lands in
+  `details.resources` (packages, per-type counts, string samples); every `res/` file entry gets
+  its logical resource name in `metadata.resource` (`res/layout/main.xml` → `layout/main`), and
+  the `android:label` of `<application>` resolves to its string value (`details.applicationLabel`).
+  Not covered natively (still apktool's job): text decoding of the binary XML resources
+  (`res/` values.xml), ARSC table export, smali.
+* `ripper extract` decodes through **apktool** (`apktool d -s` by default, `smali: true` keeps sources):
+  plain `AndroidManifest.xml`, `resources.arsc` → `res/`, raw `assets/`.
+* `ripper audit <file.apk>` routes to the Android audit: decoded manifest summary + decoded asset inventory in `audit-report.json/md` (`android` section), decoded tree kept under `apktool-decoded/`. Without apktool the manifest summary still comes from the native AXML parse; only the decoded tree is missing.
 * apktool resolution: `APKTOOL_PATH` (file or folder), then PATH. Only real executables are spawnable (scoop shims / `apktool.exe`); the `.bat` wrapper needs a shell and is not invoked.
 * Split bundles (.xapk/.apks) are detected but their base `.apk` is the decode target.
-* Without apktool, detection still works; inspect/extract/audit degrade with an explicit install hint.
+* Without apktool, detection/inspect/audit keep working (container listing + binary manifest); only extract and the decoded tree degrade with an explicit install hint.
 
 ### Structure & Ripping Challenges
 * Android games package standard engine assets into ZIP containers:

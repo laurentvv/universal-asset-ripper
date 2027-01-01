@@ -112,7 +112,8 @@ export async function runDoctor(env: NodeJS.ProcessEnv = process.env, options: D
       found: apktool !== null,
       required: false,
       version: apktool ?? undefined,
-      hint: "Optional, needed for Android APK decode (manifest, resources, assets): https://apktool.org (scoop install apktool on Windows, brew install apktool on macOS)"
+      hint:
+        "Optional, needed for the full Android APK decode (decoded resources, smali): https://apktool.org (scoop install apktool on Windows, brew install apktool on macOS). APK inspect/listing and the manifest summary parse without it."
     },
     {
       name: "droidasc",
