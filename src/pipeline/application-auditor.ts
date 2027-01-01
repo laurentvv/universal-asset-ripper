@@ -6,6 +6,8 @@ import type { DisassembledInstruction } from "../decompiler/types.js";
 import { PeResourceParser } from "../parsers/pe/pe-resource-parser.js";
 import { authenticodeSummary, readAuthenticodeTable, type AuthenticodeSummary } from "../parsers/pe/authenticode.js";
 import { decodeApk, findApktool, parseApktoolManifest } from "../utils/apktool.js";
+import { parseAxmlManifest } from "../parsers/android/axml.js";
+import { readZipEntry } from "../utils/apk-zip.js";
 import { assertSafeOutputPath, isApkFile } from "../utils/file-utils.js";
 import { decompileAssembly, decompileBaml, findBamlTool, findIlspycmd } from "../utils/ilspy.js";
 import { ApkAdapter } from "../adapters/apk-adapter.js";
@@ -531,9 +533,36 @@ export class ApplicationAuditor {
         notes.push(`apktool decode failed: ${e instanceof Error ? e.message : String(e)}`);
       }
     } else {
-      notes.push("apktool not found: manifest/resources/assets were not decoded");
+      // Dependency-free fallback: read AndroidManifest.xml straight from the zip
+      // container and parse the binary AXML (tolerant readers ported from Apktool)
+      try {
+        const axml = await readZipEntry(resolvedApk, "AndroidManifest.xml");
+        const info = parseAxmlManifest(axml);
+        manifestSummary = {
+          package: info.package,
+          versionName: info.versionName,
+          versionCode: info.versionCode,
+          minSdk: info.minSdk,
+          targetSdk: info.targetSdk,
+          permissions: info.permissions
+        };
+        notes.push(
+          "apktool not found: manifest summary parsed from the binary AXML without external tools" +
+            (info.truncated ? ` (truncated: ${info.notes.join("; ")})` : "") +
+            "; resources/assets were not decoded"
+        );
+        if (info.permissions.length > 0) {
+          recommendations.push(
+            `${info.permissions.length} permissions declared (android.permission.*). Review them against the app's advertised behaviour.`
+          );
+        }
+      } catch (e) {
+        notes.push(
+          `apktool not found and the binary manifest was not readable from the container: ${e instanceof Error ? e.message : String(e)}`
+        );
+      }
       recommendations.push(
-        "Install apktool (https://apktool.org or 'scoop install apktool') or set APKTOOL_PATH to decode the manifest, resources and assets."
+        "Install apktool (https://apktool.org or 'scoop install apktool') or set APKTOOL_PATH to decode the resources and assets into a browsable tree."
       );
     }
 

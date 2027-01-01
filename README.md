@@ -35,7 +35,7 @@ Whether analyzing **Godot** archives, **Unreal Engine** IoStore/PAK containers, 
   - **Truncated containers reported honestly** (pattern ported from `morluto/rea`): a file cut inside a known magic — Godot `GDPC`, APK ZIP signature, `UnityFS`, Chromium PAK version header — is returned as recognized-but-truncated (`details.truncated`, `Truncated <format>` container, available/required byte counts and a re-acquire recovery note) instead of a bare `unknown`.
   - PE header architecture analysis (x86, x64, ARM64) and encryption flagging.
 * 📦 **100% Native Pure TypeScript Parsers :**
-  - **Android APK :** `ripper inspect` / `ripper extract` decode APK packaging through **apktool** (`apktool d -s`, optional smali) — binary `AndroidManifest.xml` → summary (package, versions, SDK levels, permissions), `resources.arsc` → `res/`, raw `assets/`; `ripper audit <file.apk>` adds the decoded manifest summary and asset inventory to the audit report.
+  - **Android APK :** `ripper inspect` lists the container and summarizes the binary `AndroidManifest.xml` **with zero dependencies** (zip central-directory reader + tolerant AXML parser ported from Apktool: package, versions, SDK levels, permissions) and parses `resources.arsc` natively too — logical resource names for `res/` files, table summary with string samples, application-label resolution; `ripper extract` decodes the full tree through **apktool** (`apktool d -s`, optional smali) — `resources.arsc` → `res/`, raw `assets/`; `ripper audit <file.apk>` adds the manifest summary and asset inventory to the audit report (the summary comes from the native parsers even without apktool).
   - **Godot PCK :** Zero-dependency parser for standalone `.pck` packages and embedded executables (`GDPC` magic) supporting format versions 1 through 4.
   - **Unreal `.pak` index (v1-v11) :** lists and extracts stored, Zlib and Gzip entries natively, with AES-256 (ECB) decryption of the index and of entries (`--aes-key`, hex with/without `0x` or base64). Oodle and other codecs, and anything the native reader cannot parse, fall back to the `repak` CLI.
   - **Electron :** `app.asar` (incl. `.unpacked` files) and Chromium `resources.pak` (v3/v4/v5, extracted as `res_<id>.<ext>`, extension guessed from magic numbers - heuristic).
@@ -153,9 +153,9 @@ ripper inspect "PakChunk0.pak" --aes-key 0x4A6B... --json
 ```
 
 ### 3. Extract Assets
-Extract all assets or filter by specific categories:
+Extract assets/resources to an output directory. **This is extraction only**: files are pulled out of the containers, nothing is decompiled, disassembled or analyzed. The command that does everything (extraction + binary inventory + decompilation + report) is `ripper audit` — see §6, and expect it to be long.
 ```bash
-# Full extraction
+# Extract every asset of the detected engine (assets only — no decompilation)
 ripper extract "C:/Games/MyGame" -o "./extracted"
 
 # Extract only textures and audio files
@@ -201,8 +201,8 @@ ripper decompile "target.exe" -f "MainEntryPoint" --backend ghidra -o ./decompil
 # Run setup guide for external engines
 npm run setup:decompilers
 ```
-### 6. Automated Directory Audit & Mandatory Decompilation Pipeline
-Point `ripper audit` (or alias `ripper rea-dir`) to any application or game directory to automatically launch the full end-to-end recovery pipeline:
+### 6. FULL Pipeline — Automated Directory Audit & Decompilation (`ripper audit`)
+This is the **FULL command**: it chains detection, asset extraction, binary inventory, and mandatory decompilation in one run, then writes an actionable report. **It is long** — Ghidra headless costs roughly tens of seconds per binary (fresh ephemeral project: JVM start + import + analysis + decompile), so an application with many executables/DLLs runs for many minutes, sometimes hours; launch it on a quiet machine and check readiness first with `ripper doctor`. Point `ripper audit` (or alias `ripper rea-dir`) to any application or game directory to automatically launch the full end-to-end recovery pipeline:
 ```bash
 # Run full automated audit with mandatory C decompilation (active by default)
 ripper audit "C:/Program Files/Notepad++" -o ./audit-results
@@ -223,7 +223,7 @@ All commands accept `--json` (pure JSON on stdout).
 * The Authenticode reader checks what the file alone can prove: digest match, signature validity against the signer's embedded certificate, and the messageDigest binding between signature and signed content (signed-attribute signatures are fail-closed: a missing or mismatching messageDigest invalidates the verdict). RSASSA-PSS signatures are reported as unverified rather than checked. Windows trust, revocation (CRL/OCSP) and catalog-signed binaries (no embedded signature, e.g. Windows 11 `notepad.exe`) are out of reach by design.
 * Godot encryption (AES-256-CFB, md5|size|iv|data) follows the engine source but is validated only against our own encryptor. `.ctex` conversion lifts plain PNG/WebP payloads only (no WebP-to-PNG re-encoding, no VRAM-compressed textures). Godot 4.3+ patch-pack entries are honoured: removal tombstones are skipped, delta entries are refused with an error instead of being written as wrong files.
 * AssetRipper is driven through its headless web API (form field `Path`); the endpoints are tested with a fake server only, and `--categories/--filter` are not supported for Unity.
-* Android: decode requires apktool (only real executables are spawnable — scoop shims/`apktool.exe`, not the `.bat` wrapper; `APKTOOL_PATH` or PATH). `.xapk`/`.apks` split bundles are detected but their base `.apk` is the decode target; `--categories/--filter` are not supported for APK extraction (apktool decodes everything). The fixture-based tests exercise a fake apktool, not the real Java tool.
+* Android: `inspect` and the audit manifest summary are dependency-free (zip central-directory reader, tolerant AXML parser, native `resources.arsc` table parse — all ported from Apktool under Apache-2.0; degradations land in `details.notes`). ARSC values are summarized, not exported: text decoding of binary `res/*.xml` and the full decoded tree still require apktool (only real executables are spawnable — scoop shims/`apktool.exe`, not the `.bat` wrapper; `APKTOOL_PATH` or PATH). `.xapk`/`.apks` split bundles are detected but their base `.apk` is the decode target; `--categories/--filter` are not supported for APK extraction (apktool decodes everything). The fixture-based tests exercise synthetic zip/AXML/ARSC builders plus a fake apktool, not the real Java tool.
 * .NET audit: C# recovery requires `ilspycmd` (ILSPYCMD_PATH / PATH / `~/.dotnet/tools`, .NET 10 runtime); BAML→XAML requires the `tools/baml2xaml` project plus the .NET SDK on PATH (or a prebuilt binary via `BAMLTOOL_PATH`). ILSpy is never auto-selected for native binaries — explicit `--backend ilspy` or the auditor's `.NET` branch. The ilspy/baml test paths run against fake stubs; the `tools/baml2xaml` C# tool itself is compile-verified only (no WPF assembly in the fixtures). Resource names coming from the audited assembly are contained inside the output folder (a hostile `.g.resources` cannot write outside it).
 * Electron: unpacked `resources/app` folders are not listed; Chromium `.pak` extension guessing is heuristic.
 * Key verification with a plain (unencrypted) pak index can only probe an encrypted entry; otherwise candidates stay `unverifiable`.

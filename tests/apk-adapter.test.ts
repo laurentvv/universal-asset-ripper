@@ -46,14 +46,37 @@ import { ApkAdapter } from "../src/adapters/apk-adapter.js";
 import { ApplicationAuditor } from "../src/pipeline/application-auditor.js";
 import { findApktool } from "../src/utils/apktool.js";
 import { writeApkFixture } from "./helpers/apk-writer.js";
+import { buildAxmlManifest, TYPE_INT_DEC } from "./helpers/axml-builder.js";
+import { buildArsc, TYPE_STRING } from "./helpers/arsc-builder.js";
 
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 
+// Binary AXML manifest with the same summary the fake apktool emits as text:
+// both inspect (dependency-free parse) and extract (decode) report the same details.
+// The application label is a resource reference (the common aapt2 layout) resolved
+// through resources.arsc at inspect time.
+const MANIFEST_AXML = buildAxmlManifest({
+  package: "com.example.syntheticgame",
+  versionCode: { value: 7, type: TYPE_INT_DEC },
+  versionName: "1.4.2",
+  minSdk: "24",
+  targetSdk: "34",
+  permissions: ["android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"],
+  appLabelRef: 0x7f010000 // string type id 1, entry 0 = app_name
+});
+
+const ARSC_BYTES = buildArsc([
+  { type: "string", name: "app_name", valueType: TYPE_STRING, value: "Synthetic Game" },
+  { type: "string", name: "menu_ok", valueType: TYPE_STRING, value: "OK" },
+  { type: "drawable", name: "icon", valueType: TYPE_STRING, value: "res/drawable-hdpi/icon.png" },
+  { type: "layout", name: "main", valueType: TYPE_STRING, value: "res/layout/main.xml" }
+]);
+
 async function writeFixture(apkPath: string): Promise<string> {
   return writeApkFixture(apkPath, [
-    { name: "AndroidManifest.xml", data: Buffer.from("binary-axml-placeholder") },
+    { name: "AndroidManifest.xml", data: MANIFEST_AXML },
+    { name: "resources.arsc", data: ARSC_BYTES },
     { name: "classes.dex", data: Buffer.from("dex\n", "utf8") },
-    { name: "resources.arsc", data: Buffer.from("arsc\n", "utf8") },
     { name: "assets/data/levels.json", data: Buffer.from('{"levels":[1,2,3]}', "utf8") },
     { name: "assets/textures/logo.png", data: PNG_BYTES },
     { name: "res/layout/main.xml", data: Buffer.from("<LinearLayout/>", "utf8") },
@@ -137,12 +160,9 @@ describe("APK detection, apktool bridge and audit", () => {
   });
 
   describe("ApkAdapter.inspect", () => {
-    it("decodes through apktool and reports the manifest summary in details", async () => {
+    it("lists the container dependency-free and reports the manifest summary from the binary AXML", async () => {
       const apk = await writeFixture(path.join(tmpDir, "game.apk"));
-      const exeName = process.platform === "win32" ? "apktool.exe" : "apktool";
-      const exe = path.join(tmpDir, exeName);
-      await fs.writeFile(exe, "x");
-      process.env.APKTOOL_PATH = exe;
+      // No APKTOOL_PATH set (beforeEach deletes it) and no exe on PATH: inspect works anyway
 
       const manifest = await new ApkAdapter().inspect(apk);
       expect(manifest.engine).toBe("android");
@@ -155,11 +175,28 @@ describe("APK detection, apktool bridge and audit", () => {
       });
       expect((manifest.details!.permissions as string[]).length).toBe(2);
       expect(manifest.engineVersion).toBe("1.4.2");
-      // assets + res categorized, textures recognized by extension
+      // Application label: a resource reference resolved through the native ARSC parse
+      expect(manifest.details!.applicationLabel).toBe("Synthetic Game");
+      // Resource table summary (dependency-free ARSC parse)
+      const resources = manifest.details!.resources as {
+        resourceCount: number;
+        stringCount: number;
+        typeNames: string[];
+        stringSamples: Array<{ name: string; value: string }>;
+      };
+      expect(resources.resourceCount).toBe(4);
+      expect(resources.stringCount).toBe(2);
+      expect(resources.typeNames).toEqual(["drawable", "layout", "string"]);
+      expect(resources.stringSamples).toContainEqual({ name: "app_name", value: "Synthetic Game" });
+      // res/ file entries carry their logical resource name
+      const layoutAsset = manifest.assets.find((a) => a.path === "res/layout/main.xml");
+      expect(layoutAsset?.metadata?.resource).toBe("layout/main");
+      // assets + res categorized straight from the zip entries, textures by extension
       expect(manifest.byCategory.texture.count).toBeGreaterThanOrEqual(1);
       expect(manifest.byCategory.config.count).toBeGreaterThanOrEqual(2);
-      const log = await readLog();
-      expect(log.some((l) => l.event === "decoded" && l.smali === false)).toBe(true);
+      expect((manifest.details!.notes as string[]).join(" ")).toContain("without external tools");
+      // No decode happened: the fake apktool was never spawned
+      expect(await readLog()).toEqual([]);
     });
 
     it("keeps smali sources when extract is run with smali enabled", async () => {
@@ -196,11 +233,8 @@ describe("APK detection, apktool bridge and audit", () => {
       expect(result.errors[0].error).toContain("categories/filter are not supported");
     });
 
-    it("honours dryRun: the output dir stays untouched (the preview decodes into a temp dir)", async () => {
+    it("honours dryRun: the output dir stays untouched (the preview is the dependency-free listing)", async () => {
       const apk = await writeFixture(path.join(tmpDir, "game.apk"));
-      const exeName = process.platform === "win32" ? "apktool.exe" : "apktool";
-      await fs.writeFile(path.join(tmpDir, exeName), "x");
-      process.env.APKTOOL_PATH = path.join(tmpDir, exeName);
 
       const out = path.join(tmpDir, "out");
       const result = await new ApkAdapter().extract(apk, { outputDir: out, dryRun: true });
@@ -238,12 +272,16 @@ describe("APK detection, apktool bridge and audit", () => {
       expect(markdown).toContain("com.example.syntheticgame");
     });
 
-    it("degrades honestly without apktool: container facts only, install recommendation", async () => {
+    it("degrades without apktool: manifest still parsed from the binary AXML, decode recommendation kept", async () => {
       const apk = await writeFixture(path.join(tmpDir, "game.apk"));
       const report = await ApplicationAuditor.auditApk(apk);
       expect(report.android!.apktoolAvailable).toBe(false);
-      expect(report.android!.manifest).toBeUndefined();
+      expect(report.android!.decodedRoot).toBeUndefined();
+      // Manifest summary survives via the dependency-free AXML fallback
+      expect(report.android!.manifest!.package).toBe("com.example.syntheticgame");
+      expect(report.android!.manifest!.permissions.length).toBe(2);
       expect(report.android!.notes.join(" ")).toContain("apktool not found");
+      expect(report.android!.notes.join(" ")).toContain("without external tools");
       expect(report.recommendations.join(" ")).toContain("scoop install apktool");
     });
 
